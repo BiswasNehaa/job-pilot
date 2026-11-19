@@ -121,6 +121,7 @@ async function discoverNow(query, { activityLabel = 'Job search', limit = 10, ma
       rankScore: Math.round(r.score + r.bonus),
       status: 'discovered',
       createdAt: now(),
+      checkedAt: now(), // just checked by filterOpenJobs above
       appliedAt: null,
       tailored: null,
       followups: [],
