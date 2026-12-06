@@ -117,3 +117,102 @@ test('re-checking saved jobs moves closed ones to Closed and keeps the rest', as
     assert.strictEqual(again.checked, 0, 'recently checked jobs are not re-read');
   } finally { server.close(); }
 });
+
+// Real wording, fetched 2026-12: LinkedIn's public page for a closed job,
+// Apna's expired page, and Indeed's notice (quoted by many job seekers).
+const REAL_CLOSED = [
+  'See who Accenture in India has hired for this role No longer accepting applications Report this job',
+  'Freshers only This job has expired They are no longer accepting applications',
+  'This job has expired on Indeed. Reasons could include: the employer is not accepting applications'
+];
+const ADVERT = `<h1>Machine Learning Intern</h1><p>${'We are hiring a machine learning intern to build models in Python. '.repeat(8)}</p>`;
+
+test('three answers: open, closed, or could not check', async () => {
+  const { verifyJobLive } = require('../server/verify');
+  const server = http.createServer((req, res) => {
+    if (req.url === '/shell') return res.end('<html><head><script>window.app=1</script></head><body><div id="root"></div></body></html>');
+    if (req.url === '/wall') { res.statusCode = 429; return res.end('slow down'); }
+    if (req.url.startsWith('/closed')) return res.end(`<p>${REAL_CLOSED[Number(req.url.slice(7)) || 0]}</p>${ADVERT}`);
+    if (req.url === '/other') return res.end(`<h1>Senior Accountant</h1><p>${'Ledgers and tax. '.repeat(40)}</p>`);
+    return res.end(ADVERT);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const job = (p, extra = {}) => ({ title: 'Machine Learning Intern', url: `${base}${p}`, ...extra });
+  try {
+    assert.strictEqual((await verifyJobLive(job('/open'))).verdict, 'open');
+    for (const i of [0, 1, 2]) assert.strictEqual((await verifyJobLive(job(`/closed${i}`))).verdict, 'closed', REAL_CLOSED[i]);
+    const shell = await verifyJobLive(job('/shell'));
+    assert.strictEqual(shell.verdict, 'unknown', 'an empty page shell (Naukri) is not "still up"');
+    assert.strictEqual(shell.live, true, 'but it is kept');
+    assert.strictEqual((await verifyJobLive(job('/wall'))).verdict, 'unknown');
+    assert.strictEqual((await verifyJobLive(job('/other'))).verdict, 'unknown', "a page that isn't the advert proves nothing");
+    assert.strictEqual((await verifyJobLive({ title: 'X', url: 'http://127.0.0.1:1/' })).verdict, 'unknown');
+    // A better link from the source is the one checked.
+    assert.strictEqual((await verifyJobLive(job('/wall', { checkUrl: `${base}/closed1` }))).verdict, 'closed');
+    // The source's own end date: closed without fetching anything.
+    const ended = await verifyJobLive({ title: 'X', url: 'http://127.0.0.1:1/', expiresAt: '2026-01-02T00:00:00Z' });
+    assert.strictEqual(ended.verdict, 'closed');
+
+    const { open, dropped, unsure } = await filterOpenJobs([
+      job('/open', { id: 1 }), job('/shell', { id: 2 }), job('/closed0', { id: 3 }),
+      { id: 4, title: 'X', url: 'http://127.0.0.1:1/', expiresAt: '2026-01-02T00:00:00Z', description: '' }
+    ], { timeoutMs: 3000 });
+    assert.deepStrictEqual(open.map(j => j.id), [1, 2]);
+    assert.deepStrictEqual(dropped.map(d => d.job.id).sort(), [3, 4]);
+    assert.deepStrictEqual(unsure.map(u => u.job.id), [2]);
+  } finally { server.close(); }
+});
+
+test('LinkedIn job links map to its lighter public job page', () => {
+  const { linkedInGuestUrl } = require('../server/verify');
+  assert.strictEqual(linkedInGuestUrl('https://in.linkedin.com/jobs/view/ai-engineer-%C2%B7-intern-at-ren-ai-4433241092'),
+    'https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/4433241092');
+  assert.strictEqual(linkedInGuestUrl('https://www.linkedin.com/jobs/view/4498937483/?trk=x'),
+    'https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/4498937483');
+  assert.strictEqual(linkedInGuestUrl('https://www.naukri.com/job-listings-x-1234567'), null);
+});
+
+test('JSearch: its end date and the company\'s own link are kept', () => {
+  const { toJob } = require('../server/sources/jsearch');
+  const j = toJob({ job_id: 'z', job_title: 'AI Intern', employer_name: 'Acme',
+    job_apply_link: 'https://in.linkedin.com/jobs/view/4433241092', job_apply_is_direct: false,
+    job_offer_expiration_datetime_utc: '2026-12-31T00:00:00.000Z',
+    apply_options: [{ publisher: 'LinkedIn', apply_link: 'https://in.linkedin.com/jobs/view/4433241092', is_direct: false },
+      { publisher: 'Acme Careers', apply_link: 'https://careers.acme.com/jobs/42', is_direct: true }] });
+  assert.strictEqual(j.expiresAt, '2026-12-31T00:00:00.000Z');
+  assert.strictEqual(j.checkUrl, 'https://careers.acme.com/jobs/42');
+  assert.strictEqual(j.url, 'https://in.linkedin.com/jobs/view/4433241092', 'the apply link is unchanged');
+  const direct = toJob({ job_id: 'y', job_apply_link: 'https://careers.acme.com/1', job_apply_is_direct: true });
+  assert.strictEqual(direct.checkUrl, undefined);
+  assert.strictEqual(direct.expiresAt, undefined);
+});
+
+test('opening a job re-checks it: closed ones move to Closed, unsure ones are marked', async () => {
+  const server = http.createServer((req, res) => {
+    if (req.url === '/closed') return res.end(`<p>${REAL_CLOSED[0]}</p>${ADVERT}`);
+    if (req.url === '/shell') return res.end('<div id="root"></div>');
+    return res.end(ADVERT);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const db = require('../server/db');
+    const batch = require('../server/batch');
+    const d = db.load();
+    d.applications = [
+      { id: 'r1', title: 'Machine Learning Intern', company: 'X', status: 'action', tailored: {}, url: `${base}/closed` },
+      { id: 'r2', title: 'Machine Learning Intern', company: 'Y', status: 'discovered', url: `${base}/shell` },
+      { id: 'r3', title: 'Machine Learning Intern', company: 'Z', status: 'applied', appliedAt: Date.now(), url: `${base}/closed` }
+    ];
+    db.save();
+    const a = await batch.recheckOne('r1');
+    assert.strictEqual(a.status, 'closed', 'a written-but-not-applied job is checked too');
+    assert.ok(a.closedReason);
+    const b = await batch.recheckOne('r2');
+    assert.strictEqual(b.status, 'discovered');
+    assert.strictEqual(b.openCheck.verdict, 'unknown');
+    const c = await batch.recheckOne('r3');
+    assert.strictEqual(c.status, 'applied', 'applied jobs are left alone');
+  } finally { server.close(); }
+});

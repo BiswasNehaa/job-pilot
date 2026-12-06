@@ -197,7 +197,11 @@ async function api(path, opts = {}) {
       ? JSON.stringify(opts.body) : opts.body
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) {
+    const err = new Error(data.error || `Request failed (${res.status})`);
+    err.status = res.status;
+    throw err;
+  }
   return data;
 }
 
@@ -912,7 +916,17 @@ function bucketise(apps) {
     const i = COLUMNS.findIndex(c => c.statuses.includes(a.status));
     cols[i === -1 ? WAITING_BUCKET : i].rows.push(a);
   }
+  // Jobs we couldn't confirm are open go below the ones we could (stable
+  // sort, so the order within each half stays as it was).
+  for (const c of cols) c.rows.sort((x, y) => isUnconfirmed(x) - isUnconfirmed(y));
   return cols;
+}
+
+// Not applied yet, and the last look at the advert couldn't tell if it is
+// open (a login wall, or a page built in the browser like Naukri's).
+function isUnconfirmed(a) {
+  return ['discovered', 'approved', 'ready', 'action'].includes(a.status) && !a.appliedAt
+    && !!a.openCheck && a.openCheck.verdict === 'unknown';
 }
 
 function bucketNote(col, n) {
@@ -932,7 +946,8 @@ function jobRowHtml(a) {
       <span class="jp-avatar jp-avatar--sm">${esc(initialsOf(a.company))}</span>
       <div class="jp-row-main">
         <div class="jp-row-title jp-row-title--light">${esc(a.title)}</div>
-        <div class="jp-row-sub jp-row-sub--sm">${esc(where)}</div>
+        <div class="jp-row-sub jp-row-sub--sm">${esc(where)}${isUnconfirmed(a)
+    ? ` <span class="jp-badge jp-badge--warn jp-badge--xs" title="${esc(a.openCheck.reason || '')}">Couldn't confirm it's open — check the link before applying</span>` : ''}</div>
       </div>
       <span class="jp-row-meta">${esc(jobStateWords(a))}</span>
       <span class="jp-badge${fit.badge}">${fit.word}</span>
@@ -1049,11 +1064,15 @@ async function recheckJobsNow(btn) {
   btn.innerHTML = '<span class="jp-spinner"></span>Checking…';
   try {
     const r = await api('/api/jobs/recheck', { method: 'POST' });
+    // Say plainly how many we couldn't check: those are not "open".
+    const unsure = r.unsure
+      ? ` We couldn't confirm ${r.unsure} (the site wouldn't show us the advert); they're marked — check those links yourself.`
+      : '';
     if (!r.closed.length) {
-      toast(`All ${r.checked} still look open.`);
+      toast(`${r.checked - (r.unsure || 0)} of ${r.checked} are confirmed open.${unsure}`);
     } else {
       const names = r.closed.slice(0, 3).map(c => `${c.title} at ${c.company}`).join('; ');
-      toast(`${r.closed.length} of ${r.checked} had closed and moved to Closed: ${names}${r.closed.length > 3 ? '; and more' : ''}.`);
+      toast(`${r.closed.length} of ${r.checked} had closed and moved to Closed: ${names}${r.closed.length > 3 ? '; and more' : ''}.${unsure}`);
     }
     await refresh();
   } catch (err) { toast(err.message, true); }
@@ -1207,6 +1226,26 @@ function openDrawer(id) {
   if (box) box.scrollTop = 0;
   document.body.style.overflow = 'hidden'; // the page behind must not scroll
   $('#jobPanelClose')?.focus();
+  checkWhenOpened(a);
+}
+
+// You're about to apply: take a fresh look at the advert (the server does it
+// at most every 30 minutes). Closed → it moves to Closed and we say so.
+async function checkWhenOpened(a) {
+  if (!['discovered', 'approved', 'ready', 'action'].includes(a.status) || a.appliedAt) return;
+  try {
+    const before = a.openCheck && a.openCheck.verdict;
+    const r = await api(`/api/applications/${a.id}/check`, { method: 'POST' });
+    const b = r.application;
+    if (!b) return;
+    if (b.status === 'closed') {
+      toast(`${b.title} at ${b.company} has closed — ${b.closedReason || 'the advert is gone'}. Moved to Closed.`, true);
+      if (state.openId === b.id) closeDrawer();
+      refresh();
+    } else if ((b.openCheck && b.openCheck.verdict) !== before) {
+      refresh();
+    }
+  } catch { /* the check is a bonus; never get in the way */ }
 }
 
 function closeDrawer() {
@@ -1472,6 +1511,8 @@ function renderDrawer(a) {
     <h1 class="jp-h2">${esc(a.title)}</h1>
     <p class="jp-lede" style="font-size:17px;margin:6px 0 20px">${esc(where)}${a.url
       ? ` · <a href="${esc(a.url)}" target="_blank" rel="noopener">read the advert →</a>` : ''}</p>
+    ${isUnconfirmed(a) ? `<p class="jp-note jp-unconfirmed-note">⚠ Couldn't confirm it's open — check the link before applying.
+      (${esc(a.openCheck.reason || 'we could not read the advert')}.) If it says closed, use Skip → Advert expired.</p>` : ''}
     ${contact}
     ${whyFitHtml(a)}
     ${check}
@@ -1540,7 +1581,10 @@ function bindPanel(a) {
       await api(`/api/applications/${a.id}/tailor`, { method: 'POST' });
       toast('Written — have a read below and change anything you like');
       await refresh();
-    } catch (err) { toast(err.message, true); btn.disabled = false; btn.textContent = label; }
+    } catch (err) {
+      toast(err.message, true); btn.disabled = false; btn.textContent = label;
+      if (err.status === 409) refresh(); // it closed: show it under Closed
+    }
   });
 
   async function runFix() {
