@@ -872,7 +872,7 @@ function jobStateWords(a) {
     case 'interview':  return 'they want to meet you';
     case 'offer':      return 'they offered you the job';
     case 'rejected':   return 'they said no';
-    case 'closed':     return a.appliedAt ? `no reply after ${spanWords(a.appliedAt)}` : (a.closedReason ? 'advert closed' : 'closed');
+    case 'closed':     return a.closedReason ? 'advert closed' : (a.appliedAt ? `no reply after ${spanWords(a.appliedAt)}` : 'closed');
     default:           return '';
   }
 }
@@ -936,6 +936,9 @@ function jobRowHtml(a) {
       </div>
       <span class="jp-row-meta">${esc(jobStateWords(a))}</span>
       <span class="jp-badge${fit.badge}">${fit.word}</span>
+      ${!['closed', 'rejected'].includes(a.status)
+    ? `<button class="jp-row-skip" data-expire-job="${esc(a.id)}" title="The job site says this advert is closed: move it to Closed">Expired</button>`
+    : ''}
       ${['discovered', 'approved'].includes(a.status)
     ? `<button class="jp-row-skip" data-skip-job="${esc(a.id)}" title="Not interested: take it off your list">Skip</button>`
     : ''}
@@ -1140,9 +1143,34 @@ async function skipFromRow(id) {
   } catch (err) { toast(err.message, true); }
 }
 
+// "Expired": the job site says the advert is closed, but our check couldn't
+// see it (login walls). One click, Undo in the toast; ask first only if you
+// already applied, since that one is being chased.
+async function markExpired(id, { fromDrawer = false } = {}) {
+  const a = state.applications.find(x => x.id === id);
+  if (!a || ['closed', 'rejected'].includes(a.status)) return;
+  if (a.appliedAt && !confirm(`You've already applied for ${a.title} at ${a.company}.
+
+Mark the advert as expired anyway? It moves to Closed and we stop chasing it.`)) return;
+  try {
+    await api(`/api/applications/${id}/expired`, { method: 'POST' });
+    if (fromDrawer) closeDrawer();
+    toastAction(`${a.title} at ${a.company} moved to Closed (advert expired).`, 'Undo', async () => {
+      try {
+        await api(`/api/applications/${id}/expired/undo`, { method: 'POST' });
+        toast('Back where it was');
+        refresh();
+      } catch (err) { toast(err.message, true); }
+    });
+    refresh();
+  } catch (err) { toast(err.message, true); }
+}
+
 // A row opens the panel. Delegated, so a re-render never loses the handler.
 document.addEventListener('click', e => {
   if (e.target.closest('#mount-jobs [data-skip-weak]')) { skipAllWeak(); return; }
+  const expire = e.target.closest('#mount-jobs [data-expire-job]');
+  if (expire) { markExpired(expire.dataset.expireJob); return; }
   const skip = e.target.closest('#mount-jobs [data-skip-job]');
   if (skip) { skipFromRow(skip.dataset.skipJob); return; }
   const row = e.target.closest('#mount-jobs [data-job]');
@@ -1150,7 +1178,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter' && e.key !== ' ') return;
-  if (e.target.closest && e.target.closest('[data-skip-job]')) return; // the button handles itself
+  if (e.target.closest && e.target.closest('[data-skip-job], [data-expire-job]')) return; // the button handles itself
   const row = e.target.closest && e.target.closest('#mount-jobs [data-job]');
   if (!row) return;
   e.preventDefault();
@@ -1395,6 +1423,7 @@ function updateSkipMenu(a) {
   menu.open = false;
   $('#jobSkipApplied')?.classList.toggle('jp-hidden', !!a.appliedAt);
   $('#jobSkipRejected')?.classList.toggle('jp-hidden', ['rejected', 'closed'].includes(a.status));
+  $('#jobSkipExpired')?.classList.toggle('jp-hidden', ['rejected', 'closed'].includes(a.status));
 }
 
 function renderDrawer(a) {
@@ -1641,6 +1670,12 @@ We'll stop chasing it and keep it under Closed.`)) return;
     toast("Sorry to hear it — we've stopped chasing this one");
     await refresh();
   } catch (err) { toast(err.message, true); }
+});
+
+// Skip → "Advert expired": same as the row's Expired button.
+$('#jobSkipExpired')?.addEventListener('click', () => {
+  $('#jobSkip').open = false;
+  if (state.openId) markExpired(state.openId, { fromDrawer: true });
 });
 
 // Close the Skip menu on a click anywhere else.

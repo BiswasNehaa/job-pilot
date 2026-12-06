@@ -389,6 +389,37 @@ app.delete('/api/applications/:id', (req, res) => {
   res.json({ ok: true });
 });
 
+// "Expired": you saw on the job site that the advert is closed (LinkedIn,
+// Naukri and others need a login, so our own check can't always tell). The job
+// moves to Closed and stays on the board, so a repost never comes back. What it
+// was before is kept on the job, so Undo can put it back exactly.
+const MARKED_EXPIRED = 'advert closed (marked by you)';
+app.post('/api/applications/:id/expired', (req, res) => {
+  const db = load();
+  const a = db.applications.find(x => x.id === req.params.id);
+  if (!a) return res.status(404).json({ error: "We can't find that one — it may have been removed." });
+  if (['closed', 'rejected'].includes(a.status)) return res.json({ application: a });
+  a.beforeExpired = { status: a.status, closedReason: a.closedReason || null, closedAt: a.closedAt || null };
+  a.status = 'closed';
+  a.closedReason = MARKED_EXPIRED;
+  a.closedAt = now();
+  logActivity(`You marked ${a.title} at ${a.company} as expired — moved to Closed`, 'move');
+  save();
+  res.json({ application: a });
+});
+app.post('/api/applications/:id/expired/undo', (req, res) => {
+  const db = load();
+  const a = db.applications.find(x => x.id === req.params.id);
+  if (!a || !a.beforeExpired) return res.status(404).json({ error: "That one can't be brought back any more." });
+  const b = a.beforeExpired;
+  a.status = b.status;
+  if (b.closedReason) a.closedReason = b.closedReason; else delete a.closedReason;
+  if (b.closedAt) a.closedAt = b.closedAt; else delete a.closedAt;
+  delete a.beforeExpired;
+  save();
+  res.json({ application: a });
+});
+
 // Skip many at once ("Skip all weak fits"). Only jobs not yet applied to.
 app.post('/api/applications/skip', (req, res) => {
   const db = load();
