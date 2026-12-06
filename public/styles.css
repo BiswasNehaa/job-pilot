@@ -357,6 +357,9 @@ body.jp-chrome-off .jp-header { display: none; }
 .jp-badge--warn { background: var(--warnSoft); color: var(--warn); }
 .jp-badge--accent { background: var(--accentSoft); color: var(--accent); }
 .jp-badge--bad { background: var(--badSoft); color: var(--bad); }
+/* "Couldn't confirm it's open": small, on the job row */
+.jp-badge--xs { display: inline-block; margin-left: 6px; padding: 1px 8px; font-size: 12px; font-weight: 600; white-space: normal; }
+.jp-unconfirmed-note { margin: -10px 0 18px; padding: 10px 12px; border-radius: 10px; background: var(--warnSoft); color: var(--warn); }
 
 .jp-dot { width: 9px; height: 9px; border-radius: var(--radius-pill); background: var(--ink2); flex-shrink: 0; }
 .jp-dot--accent { background: var(--accent); }

@@ -90,6 +90,23 @@ function buildRequest(query, { maxAgeDays = 30, location = '', country } = {}) {
   };
 }
 
+// The job's own end date, if JSearch has one: a passed date drops the job
+// without fetching its page.
+function expiresAt(j) {
+  if (Number.isFinite(Date.parse(j.job_offer_expiration_datetime_utc))) return j.job_offer_expiration_datetime_utc;
+  const end = new Date(j.job_offer_expiration_timestamp ? Number(j.job_offer_expiration_timestamp) * 1000 : NaN);
+  return Number.isFinite(end.getTime()) ? end.toISOString() : '';
+}
+
+// The link to check for "is it still open": the company's own page when the
+// main link is a copy on a job board (a LinkedIn or Naukri copy often can't be
+// read without a login; the company's own careers page usually can).
+function directLink(j) {
+  if (j.job_apply_is_direct) return '';
+  const opt = (Array.isArray(j.apply_options) ? j.apply_options : []).find(o => o && o.is_direct && o.apply_link);
+  return opt && opt.apply_link !== j.job_apply_link ? opt.apply_link : '';
+}
+
 function toJob(j) {
   const place = [j.job_city, j.job_state, j.job_country].filter(Boolean).join(', ') || j.job_location || '';
   const publisher = String(j.job_publisher || '').trim();
@@ -98,7 +115,11 @@ function toJob(j) {
   const publishedAt = Number.isFinite(Date.parse(j.job_posted_at_datetime_utc))
     ? j.job_posted_at_datetime_utc
     : Number.isFinite(published.getTime()) ? published.toISOString() : '';
+  const checkUrl = directLink(j);
+  const ends = expiresAt(j);
   return {
+    ...(checkUrl ? { checkUrl } : {}),
+    ...(ends ? { expiresAt: ends } : {}),
     id: `jsearch-${j.job_id}`,
     // "JSearch · LinkedIn" — the dashboard shows where it really came from.
     source: publisher ? `JSearch · ${publisher}` : 'JSearch',

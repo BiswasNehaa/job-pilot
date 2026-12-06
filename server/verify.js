@@ -133,26 +133,72 @@ function visibleText(html) {
     .replace(/\s+/g, ' ');
 }
 
-// `reason` is shown to the person using JobPilot (in the message that appears
-// when a send is stopped, and in the day's activity), so it is written as a
-// short piece of plain English, never as a status code.
+// Three answers, never two:
+//   open    — we read the advert itself and it is up;
+//   closed  — a clear signal: removed page, closed wording, a passed end date;
+//   unknown — we could not tell (a bot wall, a timeout, or a page the site
+//             builds in the browser, like Naukri's, which arrives empty).
+// `live` stays true for open and unknown, so only a clear signal ever drops a
+// job; unknown is shown on the card so nobody mistakes it for "checked".
+// `reason` is shown to the person using JobPilot, so it is plain English.
+const open = reason => ({ live: true, verdict: 'open', reason });
+const closed = reason => ({ live: false, verdict: 'closed', reason });
+const unknown = reason => ({ live: true, verdict: 'unknown', reason });
+
+// An end date the job source gave us (JSearch's job_offer_expiration), with
+// a day of grace for time zones. Free: no page fetch.
+function expiryPassed(job, nowMs = Date.now()) {
+  const end = Date.parse(job && job.expiresAt || '');
+  return !Number.isNaN(end) && nowMs > end + 86400000 ? new Date(end) : null;
+}
+
+// LinkedIn rate-limits its normal job page (429/999) quickly, but has a much
+// lighter public page for one job that says "No longer accepting
+// applications" on a closed advert. Checked 2026-12.
+function linkedInGuestUrl(url) {
+  const m = /linkedin\.com\/jobs\/view\/(?:[^/?#]*?-)?(\d{6,})(?:[/?#]|$)/i.exec(String(url || ''));
+  return m ? `https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/${m[1]}` : null;
+}
+
+// Did we actually read the advert? An empty page shell, or a page that never
+// mentions the job's title, proves nothing about the job.
+function readTheAdvert(text, job) {
+  if (text.trim().length < 300) return false;
+  const words = String(job.title || '').toLowerCase().match(/[a-z0-9+#]{3,}/g) || [];
+  if (!words.length) return true;
+  const t = text.toLowerCase();
+  const found = words.filter(w => t.includes(w)).length;
+  return found / words.length >= 0.6;
+}
+
 async function verifyJobLive(job, { timeoutMs = 12000 } = {}) {
-  if (!job.url) return { live: true, reason: 'there was no advert to check' };
+  const ended = expiryPassed(job);
+  if (ended) return closed(`the advert ended on ${ended.toISOString().slice(0, 10)}`);
+  // A better link when the source gave one (the company's own job page).
+  const url = job.checkUrl || job.url;
+  if (!url) return unknown('there was no advert to check');
   try {
-    const signal = AbortSignal.timeout(timeoutMs);
-    const { status, html } = await readAdvertPage(new URL(job.url), signal);
-    if (DEAD_STATUS.has(status)) return { live: false, reason: 'the advert has been taken down' };
-    // Bot walls / rate limits (LinkedIn 999, Cloudflare 403/429) prove nothing
-    if (status < 200 || status >= 300) return { live: true, reason: 'the site would not let us look' };
-    if (DEAD_PATTERNS.test(visibleText(html))) {
-      return { live: false, reason: 'the advert says the job has been filled or closed' };
+    const read = async u => readAdvertPage(new URL(u), AbortSignal.timeout(timeoutMs));
+    let page = await read(url);
+    if (DEAD_STATUS.has(page.status)) return closed('the advert has been taken down');
+    const ok = p => p.status >= 200 && p.status < 300;
+    if (!ok(page)) {
+      const guest = linkedInGuestUrl(url);
+      if (guest) page = await read(guest);
+      if (DEAD_STATUS.has(page.status)) return closed('the advert has been taken down');
+      // Bot walls / rate limits (LinkedIn 999/429, Cloudflare 403) prove nothing
+      if (!ok(page)) return unknown('the site would not let us look');
     }
-    const closed = structuredClosed(html);
-    if (closed) return { live: false, reason: closed };
-    return { live: true, reason: 'the advert is still up' };
+    const { html } = page;
+    const text = visibleText(html);
+    if (DEAD_PATTERNS.test(text)) return closed('the advert says the job has been filled or closed');
+    const ended2 = structuredClosed(html);
+    if (ended2) return closed(ended2);
+    if (!readTheAdvert(text, job)) return unknown("the site builds its page in the browser, so we couldn't read the advert");
+    return open('the advert is still up');
   } catch (err) {
-    return { live: true, reason: err.name === 'TimeoutError' || err.cause?.name === 'TimeoutError'
-      ? 'the site did not answer in time' : 'we could not reach the site' };
+    return unknown(err.name === 'TimeoutError' || err.cause?.name === 'TimeoutError'
+      ? 'the site did not answer in time' : 'we could not reach the site');
   }
 }
 
@@ -205,17 +251,20 @@ function deadlinePassed(text, nowMs = Date.now()) {
 
 // Splits jobs into the ones to keep and the ones that have clearly closed,
 // each dropped job with a plain-English reason. Page checks run a few at a
-// time with a short timeout; anything uncertain is kept.
+// time with a short timeout; anything uncertain is kept, and listed in
+// `unsure` so the board can say so.
 async function filterOpenJobs(jobs, { concurrency = 4, timeoutMs = 8000, checkPages = true } = {}) {
   const open = [];
   const dropped = [];
   const toCheck = [];
   for (const job of jobs) {
     const past = deadlinePassed(job.description);
+    const ended = expiryPassed(job);
     if (past) dropped.push({ job, reason: `its application deadline (${past.toISOString().slice(0, 10)}) has passed` });
+    else if (ended) dropped.push({ job, reason: `the advert ended on ${ended.toISOString().slice(0, 10)}` });
     else toCheck.push(job);
   }
-  if (!checkPages) return { open: toCheck, dropped };
+  if (!checkPages) return { open: toCheck, dropped, unsure: [] };
 
   const verdicts = new Map();
   let next = 0;
@@ -226,12 +275,17 @@ async function filterOpenJobs(jobs, { concurrency = 4, timeoutMs = 8000, checkPa
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, toCheck.length) }, worker));
+  // `unsure`: kept, but we couldn't confirm they are open (a subset of open).
+  const unsure = [];
   for (const job of toCheck) {
     const v = verdicts.get(job);
     if (v && !v.live) dropped.push({ job, reason: v.reason });
-    else open.push(job);
+    else {
+      open.push(job);
+      if (!v || v.verdict === 'unknown') unsure.push({ job, reason: v ? v.reason : 'we could not check it' });
+    }
   }
-  return { open, dropped };
+  return { open, dropped, unsure };
 }
 
-module.exports = { verifyJobLive, filterOpenJobs, statedDeadline, deadlinePassed, structuredClosed, DEAD_PATTERNS, visibleText };
+module.exports = { verifyJobLive, filterOpenJobs, statedDeadline, deadlinePassed, structuredClosed, expiryPassed, linkedInGuestUrl, readTheAdvert, DEAD_PATTERNS, visibleText };

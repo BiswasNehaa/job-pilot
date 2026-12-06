@@ -256,8 +256,11 @@ async function sendAll({ skipInsights = false, minScore = 0 } = {}) {
   for (const a of targets) {
     try {
       const alive = await verifyJobLive(a);
+      a.openCheck = { verdict: alive.verdict, reason: alive.reason, at: now() };
       if (!alive.live) {
         a.status = 'closed';
+        a.closedReason = alive.reason;
+        a.closedAt = now();
         a.notes = ((a.notes || '') + `\nExpired before applying: ${alive.reason}`).trim();
         expired++;
         save();
@@ -336,27 +339,34 @@ async function runAutoCycleNow(db, target) {
   return { fetch, generated, sendResult, run, cost: { usd: run ? run.costTotal : 0, ai: run ? run.costAI : 0, source: run ? run.costSource : 0 } };
 }
 
-// Re-check jobs already on the list that you haven't applied to, and move the
-// ones whose advert has clearly closed (deadline or end date passed, page
-// gone, page says closed or expired) to Closed, with the reason. Anything
-// uncertain stays. Jobs checked in the last `maxAgeMs` are skipped, so a
+// Re-check jobs already on the list that you haven't applied to (found,
+// or written and waiting for you), and move the ones whose advert has clearly
+// closed (deadline or end date passed, page gone, page says closed or
+// expired) to Closed, with the reason. Anything uncertain stays, marked
+// "couldn't confirm". Jobs checked in the last `maxAgeMs` are skipped, so a
 // search doesn't re-read pages it has just read.
+const NOT_APPLIED_YET = ['discovered', 'approved', 'ready', 'action'];
 async function recheckSavedJobs({ maxAgeMs = 12 * 3600000 } = {}) {
   const db = load();
   const jobs = db.applications.filter(a =>
-    ['discovered', 'approved'].includes(a.status) && !a.appliedAt &&
+    NOT_APPLIED_YET.includes(a.status) && !a.appliedAt &&
     (!maxAgeMs || !a.checkedAt || now() - a.checkedAt > maxAgeMs));
-  if (!jobs.length) return { checked: 0, closed: [] };
-  const { open, dropped } = await filterOpenJobs(jobs, { concurrency: 4, timeoutMs: 8000 });
-  if (load() !== db) return { checked: 0, closed: [] };
-  const current = new Set(db.applications.filter(a =>
-    ['discovered', 'approved'].includes(a.status) && !a.appliedAt));
+  if (!jobs.length) return { checked: 0, closed: [], unsure: 0 };
+  const { open, dropped, unsure = [] } = await filterOpenJobs(jobs, { concurrency: 4, timeoutMs: 8000 });
+  if (load() !== db) return { checked: 0, closed: [], unsure: 0 };
+  const current = new Set(db.applications.filter(a => NOT_APPLIED_YET.includes(a.status) && !a.appliedAt));
+  const unsureWhy = new Map(unsure.map(u => [u.job, u.reason]));
   for (const job of open) {
-    if (current.has(job)) job.checkedAt = now();
+    if (!current.has(job)) continue;
+    job.checkedAt = now();
+    job.openCheck = unsureWhy.has(job)
+      ? { verdict: 'unknown', reason: unsureWhy.get(job), at: now() }
+      : { verdict: 'open', at: now() };
   }
   const closed = [];
   for (const { job: a, reason } of dropped) {
     if (!current.has(a)) continue; // changed meanwhile
+    a.openCheck = { verdict: 'closed', reason, at: now() };
     a.status = 'closed';
     a.closedReason = reason;
     a.closedAt = a.checkedAt = now();
@@ -368,11 +378,34 @@ Closed before you applied: ${reason}`).trim();
   if (closed.length) {
     logActivity(`Checked ${jobs.length} saved job${jobs.length === 1 ? '' : 's'}: ${closed.length} had closed, so ${closed.length === 1 ? 'it moved' : 'they moved'} to Closed`, 'move');
   }
-  return { checked: jobs.length, closed };
+  return { checked: jobs.length, closed, unsure: unsure.length };
+}
+
+// One job, right before you act on it (opening it to apply, or writing its
+// CV): a fresh look at the advert. A clearly closed one moves to Closed.
+// Checked in the last `maxAgeMs`: the earlier answer stands.
+async function recheckOne(id, { maxAgeMs = 30 * 60000 } = {}) {
+  const a = load().applications.find(x => x.id === id);
+  if (!a || !NOT_APPLIED_YET.includes(a.status) || a.appliedAt) return a || null;
+  if (maxAgeMs && a.openCheck && a.openCheck.at && now() - a.openCheck.at < maxAgeMs) return a;
+  const v = await verifyJobLive(a, { timeoutMs: 8000 });
+  const b = load().applications.find(x => x.id === id); // fresh copy: the check took a while
+  if (!b || !NOT_APPLIED_YET.includes(b.status) || b.appliedAt) return b || null;
+  b.checkedAt = now();
+  b.openCheck = { verdict: v.verdict, reason: v.reason, at: now() };
+  if (!v.live) {
+    b.status = 'closed';
+    b.closedReason = v.reason;
+    b.closedAt = now();
+    b.notes = ((b.notes || '') + `\nClosed before you applied: ${v.reason}`).trim();
+    logActivity(`${b.title} at ${b.company} has closed — ${v.reason}. Moved to Closed`, 'move');
+  }
+  save();
+  return b;
 }
 
 module.exports = {
-  recheckSavedJobs,
+  recheckSavedJobs, recheckOne,
   fetchBatch, approveAll, generateAll, sendAll, runAutoCycle,
   dailyTarget, autoMinScore, sendPath, applySendingMode
 };

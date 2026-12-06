@@ -90,10 +90,12 @@ async function discoverNow(db, query, { activityLabel = 'Job search', limit = 10
   // Drop adverts that have clearly closed before they reach the board (or
   // cost an AI scoring call): a stated deadline that has passed, a removed
   // page, or a page that says it is closed. Uncertain results are kept.
-  const { open: fresh, dropped: closedJobs } = unseen.length
+  const { open: fresh, dropped: closedJobs, unsure = [] } = unseen.length
     ? await filterOpenJobs(unseen)
-    : { open: [], dropped: [] };
+    : { open: [], dropped: [], unsure: [] };
   const closed = closedJobs.length;
+  // Kept, but we couldn't confirm the advert is up: the card says so.
+  const unsureWhy = new Map(unsure.map(u => [u.job.id, u.reason]));
 
   // Best apply path: a real contact address in the posting
   for (const j of fresh) {
@@ -129,6 +131,9 @@ async function discoverNow(db, query, { activityLabel = 'Job search', limit = 10
       status: 'discovered',
       createdAt: now(),
       checkedAt: now(), // just checked by filterOpenJobs above
+      openCheck: unsureWhy.has(r.job.id)
+        ? { verdict: 'unknown', reason: unsureWhy.get(r.job.id), at: now() }
+        : { verdict: 'open', at: now() },
       appliedAt: null,
       tailored: null,
       followups: [],

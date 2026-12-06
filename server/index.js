@@ -97,6 +97,18 @@ app.put('/api/profile', (req, res) => {
 
 // ---------- Job search ----------
 
+// One job, when you open it to apply: a fresh look at the advert (at most
+// every 30 minutes). A clearly closed one moves to Closed.
+app.post('/api/applications/:id/check', async (req, res) => {
+  try {
+    const a = await batch.recheckOne(req.params.id);
+    if (!a) return res.status(404).json({ error: "We can't find that one — it may have been removed." });
+    res.json({ application: a });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // "Check which are still open": re-read every saved job you haven't applied
 // to, now, and move the closed ones to Closed.
 app.post('/api/jobs/recheck', async (req, res) => {
@@ -456,6 +468,13 @@ app.post('/api/applications/:id/tailor', async (req, res) => {
     if (!db.profile) return res.status(400).json({ error: "We need your CV first — it's what every application is written from." });
 
     const feedback = String(req.body?.feedback || '').trim();
+    // Never write a CV for an advert that has closed since it was found.
+    if (!feedback) {
+      const now1 = await batch.recheckOne(a.id);
+      if (now1 && now1.status === 'closed') {
+        return res.status(409).json({ error: `We didn't write it — ${now1.closedReason || 'the advert has closed'}. It's under Closed now.`, application: now1 });
+      }
+    }
     a.tailored = await llm.tailorApplication(db.profile, db.cvText || '', a, feedback);
     // same honesty gate as the batch: no invented claims go out
     if (db.settings?.factCheck !== false && llm.hasKey()) {
@@ -502,8 +521,11 @@ app.post('/api/applications/:id/apply', async (req, res) => {
 
     // don't email about a posting that died since discovery
     const alive = await require('./verify').verifyJobLive(a);
+    a.openCheck = { verdict: alive.verdict, reason: alive.reason, at: now() };
     if (!alive.live) {
       a.status = 'closed';
+      a.closedReason = alive.reason;
+      a.closedAt = now();
       a.notes = ((a.notes || '') + `\nExpired before applying: ${alive.reason}`).trim();
       save();
       logActivity(`Skipped ${a.title} at ${a.company} — ${alive.reason}`, 'move');
