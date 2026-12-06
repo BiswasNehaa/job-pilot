@@ -155,3 +155,31 @@ test('reset removes skipped history and prevents restoring a saved draft', async
     assert.deepStrictEqual(db.load().applications, []);
   } finally { server.close(); }
 });
+
+test('Expired moves a job to Closed, keeps it out of later searches, and Undo puts it back', async () => {
+  const d = db.load();
+  d.applications = [];
+  d.skipped = [];
+  db.save();
+  await discover('AI Engineer');
+  const [a] = db.load().applications;
+  assert.ok(a, 'the search added the job');
+  const before = a.status;
+  const server = app.listen(0);
+  try {
+    const r = await postJson(server, `/api/applications/${a.id}/expired`, {});
+    assert.strictEqual(r.application.status, 'closed');
+    assert.strictEqual(r.application.closedReason, 'advert closed (marked by you)');
+
+    await discover('AI Engineer');
+    const all = db.load().applications;
+    assert.strictEqual(all.length, 1, 'the same advert is not added again');
+    assert.strictEqual(all[0].status, 'closed');
+
+    const back = await postJson(server, `/api/applications/${a.id}/expired/undo`, {});
+    assert.strictEqual(back.application.status, before);
+    assert.strictEqual(back.application.closedReason, undefined);
+    assert.strictEqual(back.application.beforeExpired, undefined);
+    assert.strictEqual(await post(server, `/api/applications/${a.id}/expired/undo`), 404, 'nothing left to undo');
+  } finally { server.close(); }
+});
