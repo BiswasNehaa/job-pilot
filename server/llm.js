@@ -583,6 +583,8 @@ function applySeniority(profile, job, entry) {
 // must never look like a recommendation. Skills match as whole words, so "go"
 // no longer hits "good"/"Google"/"MongoDB" and "rag" no longer hits "storage".
 const FALLBACK_CAP = 54;
+const ROUGH_GUESS = 'Not checked by the AI — this is a rough keyword guess only';
+const isRoughGuess = entry => (entry.reasons || entry.matchReasons || []).includes(ROUGH_GUESS);
 function keywordScore(profile, j) {
   const text = `${j.title} ${j.description}`.toLowerCase();
   const hits = (profile.skills || []).filter(s => hasWord(text, s));
@@ -592,7 +594,7 @@ function keywordScore(profile, j) {
   });
   return {
     score: Math.min(FALLBACK_CAP, entry.score),
-    reasons: ['Not checked by the AI — this is a rough keyword guess only', ...entry.reasons]
+    reasons: [ROUGH_GUESS, ...entry.reasons]
   };
 }
 
@@ -835,5 +837,5 @@ async function insightsReport(profile, snap, trigger) {
   };
 }
 
-module.exports = { hasKey, providerInfo, claudeCodeStatus, resetClaudeCodeProbe, extractJsonText, extractProfile, scoreJobs,
+module.exports = { hasKey, providerInfo, claudeCodeStatus, resetClaudeCodeProbe, extractJsonText, extractProfile, scoreJobs, isRoughGuess,
   scoringHelpers: { hasWord, scoringDescription, requiredYears, applySeniority, mapScores, keywordScore }, tailorApplication, formatEmailBody, reviewTailored, classifyReply, followUpEmail, insightsReport, devFeedbackReport, PROVIDERS };

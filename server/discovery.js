@@ -190,4 +190,4 @@ function startAutoSearch() {
   setInterval(() => autoSearchTick().catch(err => console.error('auto-search error:', err.message)), CHECK_EVERY_MS);
 }
 
-module.exports = { discover, autoSearchTick, autoSearchConfig, startAutoSearch };
+module.exports = { discover, rankBoosts, autoSearchTick, autoSearchConfig, startAutoSearch };

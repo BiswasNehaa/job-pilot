@@ -1,6 +1,13 @@
-// Seniority guard for job scoring: pure helpers, no server and no AI calls.
+// Job scoring: seniority guard and re-scoring. No server and no AI calls.
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+// Before any require of server code: db.js picks its folder when it loads, and
+// without this the tests would read and write the person's real data.
+process.env.JOBPILOT_DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'jobpilot-scoring-'));
 
 process.env.GROQ_API_KEY = '';
 process.env.OPENAI_API_KEY = '';
@@ -73,4 +80,48 @@ test('writer scores reach jobs with long ids, and left-out jobs get the capped g
   assert.ok(map.b.score <= 35, 'senior title capped for a fresher');
   assert.ok(map.c.score <= 54, 'left-out job gets the capped guess, not 50 by default');
   assert.match(map.c.reasons[0], /rough keyword guess/);
+});
+
+test('re-scoring replaces keyword guesses only, and keeps the guess when the writer fails', async () => {
+  const db = require('../server/db');
+  assert.strictEqual(db.DATA_DIR, process.env.JOBPILOT_DATA, 'never the real data folder');
+  const llm = require('../server/llm');
+  const batch = require('../server/batch');
+  const profile = { years_experience: 0, skills: ['python'] };
+  const guess = j => { const g = llm.scoringHelpers.keywordScore(profile, j); return { ...j, matchScore: g.score, matchReasons: g.reasons }; };
+  const d = db.load();
+  d.profile = profile;
+  d.applications = [
+    { id: 'real', title: 'Real', description: '', status: 'discovered', matchScore: 60, matchReasons: ['Python'] },
+    guess({ id: 'good', title: 'AI role', description: 'python', status: 'discovered' }),
+    guess({ id: 'poor', title: 'Sales role', description: '', status: 'discovered' }),
+    guess({ id: 'missed', title: 'Other role', description: '', status: 'discovered' }),
+    guess({ id: 'sent', title: 'Sent role', description: '', status: 'applied', appliedAt: 1 })
+  ];
+  db.save();
+  const ids = d.applications.map(a => a.id);
+  const realScore = llm.scoreJobs;
+  try {
+    // No writer: nothing may change.
+    const before = JSON.stringify(db.load().applications);
+    assert.deepStrictEqual(await batch.rescoreJobs(ids), { scored: 0, failed: 3 });
+    assert.strictEqual(JSON.stringify(db.load().applications), before);
+
+    let asked;
+    llm.scoreJobs = async (p, jobs) => {
+      asked = jobs.map(j => j.id);
+      return llm.scoringHelpers.mapScores(p, jobs, { scores: [
+        { id: '1', score: 82, reasons: ['Python match'] }, { id: '2', score: 12, reasons: ['Not your field'] }] });
+    };
+    assert.deepStrictEqual(await batch.rescoreJobs(ids), { scored: 2, failed: 1 });
+    assert.deepStrictEqual(asked, ['good', 'poor', 'missed'], 'real scores and sent jobs are left alone');
+  } finally { llm.scoreJobs = realScore; }
+  const apps = db.load().applications;
+  const by = Object.fromEntries(apps.map(a => [a.id, a]));
+  assert.strictEqual(apps[0].id, 'good', 'best fit first');
+  assert.strictEqual(by.good.matchScore, 82);
+  assert.ok(!llm.isRoughGuess(by.good));
+  assert.strictEqual(by.poor.matchScore, 12, 'a poor score keeps the job on the list');
+  assert.ok(llm.isRoughGuess(by.missed));
+  assert.strictEqual(by.real.matchScore, 60);
 });

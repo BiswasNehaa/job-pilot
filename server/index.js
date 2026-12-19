@@ -119,6 +119,17 @@ app.post('/api/jobs/recheck', async (req, res) => {
   }
 });
 
+// "Score N jobs properly": real scores for jobs that only got a keyword guess.
+app.post('/api/jobs/rescore', async (req, res) => {
+  try {
+    if (!load().profile) return res.status(400).json({ error: 'Upload your CV first' });
+    if (!llm.hasKey()) return res.status(409).json({ error: "The writer isn't connected, so we can't score these yet. Connect it in Settings, then try again." });
+    res.json(await batch.rescoreJobs(Array.isArray(req.body.ids) ? req.body.ids : []));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.post('/api/jobs/search', async (req, res) => {
   try {
     res.json(await discover(req.body.query));
