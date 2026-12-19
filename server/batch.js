@@ -16,7 +16,7 @@ const llm = require('./llm');
 const emailer = require('./email');
 const costs = require('./costs');
 const runs = require('./runs');
-const { discover } = require('./discovery');
+const { discover, rankBoosts } = require('./discovery');
 const { verifyJobLive, filterOpenJobs } = require('./verify');
 const { cvToPdfBuffer, cvFileName } = require('./pdf');
 
@@ -404,8 +404,42 @@ async function recheckOne(id, { maxAgeMs = 30 * 60000 } = {}) {
   return b;
 }
 
+// Jobs found while the writer was signed out or failing only got a keyword
+// guess. Score the given ones properly now. The screen sends a few ids at a
+// time so it can show progress, and each group is saved as it finishes.
+// Nothing is removed, however low the real score is. A job the writer still
+// couldn't score keeps its guess and is counted in `failed`.
+const RESCORE_MAX = 5;
+async function rescoreJobs(ids) {
+  const db = load();
+  const wanted = new Set((ids || []).map(String));
+  const jobs = db.applications.filter(a => wanted.has(String(a.id)) &&
+    NOT_APPLIED_YET.includes(a.status) && !a.appliedAt && llm.isRoughGuess(a)).slice(0, RESCORE_MAX);
+  if (!jobs.length) return { scored: 0, failed: 0 };
+  const scores = await llm.scoreJobs(db.profile, jobs);
+  const fresh = load(); // scoring takes a while: the list may have changed
+  const preferredTitles = require('./jobs').jobPrefs().titles;
+  let scored = 0, failed = 0;
+  for (const { id } of jobs) {
+    const entry = scores[String(id)];
+    if (!entry || llm.isRoughGuess(entry)) { failed++; continue; }
+    const a = fresh.applications.find(x => x.id === id);
+    if (!a) continue;
+    const { bonus, boosts } = rankBoosts(a, preferredTitles);
+    a.matchScore = Math.round(entry.score);
+    a.matchReasons = [...entry.reasons, ...boosts];
+    a.rankScore = Math.round(entry.score + bonus);
+    scored++;
+  }
+  if (scored) {
+    fresh.applications.sort((a, b) => (b.rankScore || b.matchScore || 0) - (a.rankScore || a.matchScore || 0));
+    save();
+  }
+  return { scored, failed };
+}
+
 module.exports = {
-  recheckSavedJobs, recheckOne,
+  rescoreJobs, recheckSavedJobs, recheckOne,
   fetchBatch, approveAll, generateAll, sendAll, runAutoCycle,
   dailyTarget, autoMinScore, sendPath, applySendingMode
 };

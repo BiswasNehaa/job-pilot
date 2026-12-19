@@ -807,8 +807,15 @@ function initialsOf(name) {
   return (parts[0][0] + parts[1][0]).toUpperCase();
 }
 
+// The server's keyword guess (see ROUGH_GUESS in llm.js), not a real score.
+function isUnscored(a) {
+  return (a.matchReasons || []).some(r => r.startsWith('Not checked by the AI'));
+}
+
 // The match score never reaches a human. It becomes three words.
 function fitWords(a) {
+  // Found while the writer was off: we don't know the fit, so don't claim one.
+  if (isUnscored(a)) return { word: 'not scored yet', badge: '', card: '', why: ' jp-why--plain' };
   const s = a.matchScore || 0;
   if (s >= 75) return { word: 'strong fit', badge: ' jp-badge--good', card: ' jp-card--good', why: '' };
   if (s >= 55) return { word: 'good fit', badge: ' jp-badge--warn', card: ' jp-card--warn', why: ' jp-why--warn' };
@@ -1034,6 +1041,7 @@ function jobsScreenHtml(data) {
     : '';
 
   const tab = JOB_TABS.find(t => t.id === jobsTab);
+  const unscored = apps.filter(isRescorable).length;
   const groups = bucketise(apps.filter(a => jobTabOf(a) === tab.id)).filter(col => col.rows.length).map(col => {
     // The old board's bulk "✓ all applied" lives on the group it belongs to.
     // Say "sent" when the person is the one emailing them, "applied" when the
@@ -1070,7 +1078,11 @@ function jobsScreenHtml(data) {
       ${tab.id === 'todo' ? `<div class="jp-row-flex" style="margin:-8px 0 18px">
         <span class="jp-note">Adverts close all the time. We check before writing anything, and you can check now.</span>
         <button class="jp-btn jp-btn--quiet jp-btn--xs jp-spacer" id="jobsRecheck">Check which are still open</button>
-      </div>` : ''}
+      </div>${unscored ? `<div class="jp-row-flex" style="margin:-8px 0 18px">
+        <span class="jp-note">${unscored} job${unscored === 1 ? ' was' : 's were'} found while the writer was off, so we don't know how well ${unscored === 1 ? 'it fits' : 'they fit'} you.</span>
+        <button class="jp-btn jp-btn--secondary jp-btn--xs jp-spacer" id="jobsRescore"${rescoring ? ' disabled' : ''}>${rescoring
+    ? `<span class="jp-spinner"></span>${rescoring}` : `Score ${unscored === 1 ? 'it' : `all ${unscored}`} now`}</button>
+      </div>` : ''}` : ''}
       ${groups || `<p class="jp-lede" style="margin-bottom:26px">${tab.empty}</p>`}
       ${tab.id === 'todo' ? recentlySkipped : ''}
       <p class="jp-note jp-note--center">Open any job to read what we wrote, or to tell us what happened.</p>
@@ -1092,6 +1104,7 @@ function renderJobsScreen() {
   mount.querySelector('#jobsFindFirst')?.addEventListener('click', e => findJobsNow(e.currentTarget));
   mount.querySelector('#jobsAllApplied')?.addEventListener('click', markAllApplied);
   mount.querySelectorAll('[data-jobs-tab]').forEach(b => b.addEventListener('click', () => showJobsTab(b.dataset.jobsTab)));
+  mount.querySelector('#jobsRescore')?.addEventListener('click', rescoreJobsNow);
   mount.querySelector('#jobsRecheck')?.addEventListener('click', e => recheckJobsNow(e.currentTarget));
 }
 
@@ -1116,6 +1129,34 @@ async function recheckJobsNow(btn) {
   } catch (err) { toast(err.message, true); }
   btn.disabled = false;
   btn.textContent = label;
+}
+
+function isRescorable(a) {
+  return ['discovered', 'approved', 'ready', 'action'].includes(a.status) && !a.appliedAt && isUnscored(a);
+}
+
+// Real scores for the jobs that only got a keyword guess, a few at a time so
+// the button can count along. Stops at the first group that gets nowhere: the
+// writer is probably signed out or out of allowance.
+let rescoring = ''; // the button's progress words while it runs
+async function rescoreJobsNow() {
+  if (rescoring) return;
+  const ids = state.applications.filter(isRescorable).map(a => a.id);
+  let scored = 0, problem = '';
+  try {
+    for (let i = 0; i < ids.length && !problem; i += 5) {
+      rescoring = `Scoring… ${i} of ${ids.length}`;
+      renderJobsScreen();
+      const r = await api('/api/jobs/rescore', { method: 'POST', body: { ids: ids.slice(i, i + 5) } });
+      scored += r.scored;
+      if (!r.scored && r.failed) problem = "The writer didn't answer. Check it's connected in Settings, then try again.";
+      await refresh();
+    }
+  } catch (err) { problem = err.message; }
+  rescoring = '';
+  renderJobsScreen();
+  const done = scored ? `${scored} job${scored === 1 ? '' : 's'} scored, best fits first.` : '';
+  if (problem || done) toast([done, problem].filter(Boolean).join(' '), !!problem);
 }
 
 // The empty state's one button — the same endpoint the big Find button uses.
@@ -1152,9 +1193,9 @@ async function markAllApplied() {
   } catch (err) { toast(err.message, true); }
 }
 
-// A weak fit (under 55) you haven't applied to or had written: safe to clear in bulk.
+// A weak fit (under 55, scored by the writer) you haven't applied to or had written: safe to clear in bulk.
 function isSkippableWeak(a) {
-  return ['discovered', 'approved'].includes(a.status) && !a.appliedAt && !a.tailored && (a.matchScore || 0) < 55;
+  return ['discovered', 'approved'].includes(a.status) && !a.appliedAt && !a.tailored && !isUnscored(a) && (a.matchScore || 0) < 55;
 }
 
 // "Skip all N weak fits": one question (it is many at once), then Undo for all.
