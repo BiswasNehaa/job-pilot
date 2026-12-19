@@ -914,10 +914,40 @@ function isUnconfirmed(a) {
     && !!a.openCheck && a.openCheck.verdict === 'unknown';
 }
 
+// ---------- Applied / Not applied tabs ----------
+
+const JOB_TABS = [
+  { id: 'todo', label: 'Not applied', waitingLabel: 'Not applied yet',
+    empty: "You've applied to everything on your list. Find more jobs from Home." },
+  { id: 'applied', label: 'Applied', waitingLabel: 'Waiting to hear back',
+    empty: "Nothing here yet. Jobs move here once you've applied." }
+];
+let jobsTab = localStorage.getItem('jp_jobs_tab') === 'applied' ? 'applied' : 'todo';
+
+// The sent date decides it. A company that has answered counts too, in case
+// that job was moved along without a sent date.
+function jobTabOf(a) {
+  return a.appliedAt || ['replied', 'interview', 'offer', 'rejected'].includes(a.status) ? 'applied' : 'todo';
+}
+
+// The numbers leave out Closed, so they say how many are still in play.
+function jobTabsHtml(apps) {
+  const open = apps.filter(a => !['closed', 'rejected'].includes(a.status));
+  return `<div class="jp-chips" role="group" aria-label="Which jobs to show" style="margin-bottom:22px">${JOB_TABS.map(t =>
+    `<button class="jp-chip${t.id === jobsTab ? ' is-on' : ''}" data-jobs-tab="${t.id}" aria-pressed="${t.id === jobsTab}">${t.label} (${open.filter(a => jobTabOf(a) === t.id).length})</button>`).join('')}</div>`;
+}
+
+function showJobsTab(id) {
+  jobsTab = id;
+  localStorage.setItem('jp_jobs_tab', id);
+  renderJobsScreen();
+  document.querySelector(`#mount-jobs [data-jobs-tab="${id}"]`)?.focus(); // the render replaced the button
+}
+
 function bucketNote(col, n) {
   const jobs = `${n} job${n === 1 ? '' : 's'}`;
   if (col.id === 'needsyou') return `${jobs} · about ${Math.max(2, Math.round(n * 1.5))} minutes`;
-  if (col.id === 'waiting') return `${jobs} · nothing for you to do`;
+  if (col.id === 'waiting') return jobsTab === 'applied' ? `${jobs} · nothing for you to do` : `${jobs} · open one to apply`;
   return jobs;
 }
 
@@ -1003,7 +1033,8 @@ function jobsScreenHtml(data) {
     ? '<div class="jp-loading" style="margin-bottom:18px"><span class="jp-dot jp-dot--live"></span> Looking for more jobs for you right now…</div>'
     : '';
 
-  const groups = bucketise(apps).filter(col => col.rows.length).map(col => {
+  const tab = JOB_TABS.find(t => t.id === jobsTab);
+  const groups = bucketise(apps.filter(a => jobTabOf(a) === tab.id)).filter(col => col.rows.length).map(col => {
     // The old board's bulk "✓ all applied" lives on the group it belongs to.
     // Say "sent" when the person is the one emailing them, "applied" when the
     // company only takes applications on its own form.
@@ -1020,7 +1051,7 @@ function jobsScreenHtml(data) {
       <div style="margin-bottom:26px">
         <div class="jp-row-flex" style="gap:10px;margin-bottom:10px">
           <span class="jp-dot ${col.dot}"></span>
-          <h2 class="jp-h-sans">${col.label}</h2>
+          <h2 class="jp-h-sans">${col.id === 'waiting' ? tab.waitingLabel : col.label}</h2>
           <span class="jp-muted" style="font-size:15px">${bucketNote(col, col.rows.length)}</span>
           ${bulk}
         </div>
@@ -1035,12 +1066,13 @@ function jobsScreenHtml(data) {
       <h1 class="jp-title">My jobs</h1>
       <p class="jp-lede" style="margin:6px 0 26px">Everything JobPilot has found for you, in plain English.${sentLine}</p>
       ${running}
-      <div class="jp-row-flex" style="margin:-8px 0 18px">
+      ${jobTabsHtml(apps)}
+      ${tab.id === 'todo' ? `<div class="jp-row-flex" style="margin:-8px 0 18px">
         <span class="jp-note">Adverts close all the time. We check before writing anything, and you can check now.</span>
         <button class="jp-btn jp-btn--quiet jp-btn--xs jp-spacer" id="jobsRecheck">Check which are still open</button>
-      </div>
-      ${groups}
-      ${recentlySkipped}
+      </div>` : ''}
+      ${groups || `<p class="jp-lede" style="margin-bottom:26px">${tab.empty}</p>`}
+      ${tab.id === 'todo' ? recentlySkipped : ''}
       <p class="jp-note jp-note--center">Open any job to read what we wrote, or to tell us what happened.</p>
     </div>`;
 }
@@ -1059,6 +1091,7 @@ function renderJobsScreen() {
   if (recent && recentOpen) recent.open = true;
   mount.querySelector('#jobsFindFirst')?.addEventListener('click', e => findJobsNow(e.currentTarget));
   mount.querySelector('#jobsAllApplied')?.addEventListener('click', markAllApplied);
+  mount.querySelectorAll('[data-jobs-tab]').forEach(b => b.addEventListener('click', () => showJobsTab(b.dataset.jobsTab)));
   mount.querySelector('#jobsRecheck')?.addEventListener('click', e => recheckJobsNow(e.currentTarget));
 }
 
