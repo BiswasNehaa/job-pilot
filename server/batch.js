@@ -95,7 +95,8 @@ async function fetchBatchNow(target) {
       .filter(Boolean).map(q => String(q).trim())
   )];
 
-  runs.markBusy('fetching');
+  const run = runs.markBusy('fetching');
+  const activeSince = run.activeSince;
   const runStart = costs.beginRun();
   let added = 0, skipped = 0;
   const used = [];
@@ -121,7 +122,10 @@ async function fetchBatchNow(target) {
     } catch (err) {
       console.error(`batch fetch "${q}" failed:`, err.message);
     }
-    if (load() !== db) throw new Error('The active profile changed. Start the search again.');
+    if (load() !== db) {
+      if (run.activeOp === 'fetching' && run.activeSince === activeSince) runs.clearBusy(run);
+      throw new Error('The active profile changed. Start the search again.');
+    }
   }
   const cost = costs.endRun(runStart);
   runs.addToRun({ found: added }, cost);

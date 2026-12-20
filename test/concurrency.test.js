@@ -55,3 +55,24 @@ test('a queued search does not run against a newly selected profile', async () =
   await assert.rejects(search, /active profile changed/);
   assert.deepStrictEqual(db.load().applications, []);
 });
+
+test('switching profiles during a batch clears the original busy state', async t => {
+  const { fetchBatch } = require('../server/batch');
+  const original = db.listProfiles().find(profile => profile.active).id;
+  db.load().profile = { name: 'Test', title: 'Engineer', skills: [] };
+  let release;
+  const entered = new Promise(resolve => {
+    t.mock.method(llm, 'scoreJobs', () => new Promise(finish => {
+      release = finish;
+      resolve();
+    }));
+  });
+  const search = fetchBatch(2);
+  await entered;
+  db.createProfile();
+  release({});
+  await assert.rejects(search, /active profile changed/);
+  assert.strictEqual(db.load().currentRun, null);
+  db.switchProfile(original);
+  assert.strictEqual(db.load().currentRun.activeOp, null);
+});
