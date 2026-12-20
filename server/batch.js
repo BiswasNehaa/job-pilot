@@ -179,7 +179,10 @@ async function generateAll({ statuses = ['discovered', 'approved'], minScore = 0
   runs.markBusy('generating');
   const runStart = costs.beginRun();
   let done = 0, failed = 0, manualQueued = 0, fixed = 0, lastError = '';
+  // Writing takes minutes: leave alone a job you closed or skipped meanwhile.
+  const stillWanted = a => statuses.includes(a.status) && db.applications.includes(a);
   for (const a of targets) {
+    if (!stillWanted(a)) continue;
     try {
       if (!a.tailored) {
         a.tailored = await llm.tailorApplication(db.profile, db.cvText || '', a);
@@ -195,6 +198,7 @@ async function generateAll({ statuses = ['discovered', 'approved'], minScore = 0
         }
       }
       a.tailoredAt = now();
+      if (!stillWanted(a)) { save(); continue; }
       a.status = sendPath(a); // 'ready' = ours to email, 'action' = theirs to send
       if (a.status === 'action') manualQueued++;
       save();
@@ -253,9 +257,14 @@ async function sendAll({ skipInsights = false, minScore = 0 } = {}) {
   if (targets.length) runs.markBusy('sending');
   const paced = emailer.isConfigured(); // real sends → pace them; simulated → no delay
   let sent = 0, simulated = 0, failed = 0, expired = 0;
+  // Checking and pacing take a while: never email a job you closed, skipped or
+  // sent yourself meanwhile.
+  const stillToSend = a => a.status === 'ready' && db.applications.includes(a);
   for (const a of targets) {
+    if (!stillToSend(a)) continue;
     try {
       const alive = await verifyJobLive(a);
+      if (!stillToSend(a)) continue;
       a.openCheck = { verdict: alive.verdict, reason: alive.reason, at: now() };
       if (!alive.live) {
         a.status = 'closed';
@@ -275,6 +284,7 @@ async function sendAll({ skipInsights = false, minScore = 0 } = {}) {
         console.error('CV PDF failed, sending text fallback:', err.message);
       }
       if (paced && (sent + simulated) > 0) await sleep(sendJitterMs());
+      if (!stillToSend(a)) continue;
       const result = await emailer.sendEmail({
         to: a.recipientEmail,
         subject: a.tailored.email_subject,
