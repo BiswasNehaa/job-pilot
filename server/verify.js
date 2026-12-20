@@ -9,7 +9,81 @@
 // Both err on the side of "open": only a clear signal drops a job. A bot wall,
 // a timeout or a page we cannot read keeps it.
 
+const dns = require('node:dns');
+const http = require('node:http');
+const https = require('node:https');
+const { BlockList, isIP } = require('node:net');
+
 const DEAD_STATUS = new Set([404, 410]);
+const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
+const MAX_PAGE_BYTES = 600000;
+const NON_PUBLIC = new BlockList();
+for (const [address, prefix] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8],
+  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24],
+  ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24],
+  ['224.0.0.0', 3]
+]) NON_PUBLIC.addSubnet(address, prefix, 'ipv4');
+for (const [address, prefix] of [
+  ['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20]
+]) NON_PUBLIC.addSubnet(address, prefix, 'ipv6');
+const GLOBAL_IPV6 = new BlockList();
+GLOBAL_IPV6.addSubnet('2000::', 3, 'ipv6');
+
+function isPublicAddress(address, family) {
+  if (family === 4) return !NON_PUBLIC.check(address, 'ipv4');
+  return family === 6 && GLOBAL_IPV6.check(address, 'ipv6') && !NON_PUBLIC.check(address, 'ipv6');
+}
+
+// Advert links come from third parties. Filter the addresses the socket can
+// actually use, rather than checking DNS separately and letting it resolve again.
+function publicLookup(hostname, options, callback) {
+  dns.lookup(hostname, { ...options, all: true }, (err, addresses) => {
+    if (err) return callback(err);
+    const allowed = addresses.filter(({ address, family }) => isPublicAddress(address, family));
+    if (!allowed.length) return callback(new Error('The advert does not resolve to a public address'));
+    if (options.all) return callback(null, allowed);
+    callback(null, allowed[0].address, allowed[0].family);
+  });
+}
+
+async function readAdvertPage(url, signal, redirects = 0) {
+  const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  const family = isIP(hostname);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port ||
+      (family && !isPublicAddress(hostname, family))) {
+    throw new Error('The advert does not use a public web address');
+  }
+  const transport = url.protocol === 'https:' ? https : http;
+  const res = await new Promise((resolve, reject) => {
+    const req = transport.get(url, {
+      agent: false,
+      lookup: publicLookup,
+      signal,
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; JobPilot/1.0)' }
+    }, resolve);
+    req.once('error', reject);
+  });
+  const status = res.statusCode;
+  if (REDIRECT_STATUS.has(status) && res.headers.location) {
+    res.destroy();
+    if (redirects >= 5) throw new Error('The advert redirected too many times');
+    return readAdvertPage(new URL(res.headers.location, url), signal, redirects + 1);
+  }
+  if (status < 200 || status >= 300) {
+    res.destroy();
+    return { status, html: '' };
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of res) {
+    const remaining = MAX_PAGE_BYTES - size;
+    chunks.push(chunk.subarray(0, remaining));
+    size += chunk.length;
+    if (size >= MAX_PAGE_BYTES) break;
+  }
+  return { status, html: Buffer.concat(chunks).toString('utf8') };
+}
 // Phrases job boards/ATSs show on a closed posting. Deliberately exact: live
 // adverts say things like "Once the position is filled, we will close the
 // advert", which a looser pattern would wrongly read as closed.
@@ -66,15 +140,11 @@ function visibleText(html) {
 async function verifyJobLive(job, { timeoutMs = 12000 } = {}) {
   if (!job.url) return { live: true, reason: 'there was no advert to check' };
   try {
-    const res = await fetch(job.url, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; JobPilot/1.0)' },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(timeoutMs)
-    });
-    if (DEAD_STATUS.has(res.status)) return { live: false, reason: 'the advert has been taken down' };
+    const signal = AbortSignal.timeout(timeoutMs);
+    const { status, html } = await readAdvertPage(new URL(job.url), signal);
+    if (DEAD_STATUS.has(status)) return { live: false, reason: 'the advert has been taken down' };
     // Bot walls / rate limits (LinkedIn 999, Cloudflare 403/429) prove nothing
-    if (!res.ok) return { live: true, reason: 'the site would not let us look' };
-    const html = await res.text();
+    if (status < 200 || status >= 300) return { live: true, reason: 'the site would not let us look' };
     if (DEAD_PATTERNS.test(visibleText(html))) {
       return { live: false, reason: 'the advert says the job has been filled or closed' };
     }
@@ -82,7 +152,8 @@ async function verifyJobLive(job, { timeoutMs = 12000 } = {}) {
     if (closed) return { live: false, reason: closed };
     return { live: true, reason: 'the advert is still up' };
   } catch (err) {
-    return { live: true, reason: err.name === 'TimeoutError' ? 'the site did not answer in time' : 'we could not reach the site' };
+    return { live: true, reason: err.name === 'TimeoutError' || err.cause?.name === 'TimeoutError'
+      ? 'the site did not answer in time' : 'we could not reach the site' };
   }
 }
 
