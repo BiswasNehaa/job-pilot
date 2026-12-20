@@ -356,7 +356,7 @@ async function atsJobsCached() {
   return atsCache;
 }
 
-async function searchJobs(query, limit = 10) {
+async function searchJobs(query, limit = 10, { shouldStop = () => false } = {}) {
   const cfg = sourcesConfig();
   const prefs = jobPrefs();
   const jobs = [];
@@ -400,7 +400,7 @@ async function searchJobs(query, limit = 10) {
     }
   }
 
-  if (cfg.jsearch) {
+  if (cfg.jsearch && !shouldStop()) {
     try {
       // A city if there is one (JSearch wants it in the query), else remote.
       const place = prefs.locations.find(l => !/remote|anywhere|worldwide/i.test(l)) || prefs.locations[0] || '';

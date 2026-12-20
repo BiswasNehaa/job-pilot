@@ -87,6 +87,14 @@ test('the daily limit stops calls before they are made', async () => {
   await assert.rejects(() => js.searchJSearch('AI Engineer'), /used up/);
 });
 
+test('a stopped search does not reserve or start a JSearch request', async t => {
+  setSettings({ jsearchKey: 'test-key-not-real', jsearchDailyLimit: 6, jsearchUsage: { date: js.today(), count: 0 }, sources: { remotive: false } });
+  const fetch = t.mock.method(global, 'fetch', async () => { throw new Error('JSearch should not run'); });
+  await require('../server/jobs').searchJobs('Engineer', 3, { shouldStop: () => true });
+  assert.strictEqual(fetch.mock.callCount(), 0);
+  assert.strictEqual(js.usage().used, 0);
+});
+
 test('a connection failure does not use up a daily search', async () => {
   setSettings({ jsearchKey: 'test-key-not-real', jsearchDailyLimit: 6, jsearchUsage: { date: js.today(), count: 0 } });
   const realFetch = global.fetch;
