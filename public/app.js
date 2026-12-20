@@ -1637,6 +1637,9 @@ function renderDrawer(a) {
 
   // A background refresh must not wipe the sentence somebody is typing.
   if (html === panelHtmlShowing) return;
+  // An address half typed: leave the panel alone. Saving it refreshes anyway.
+  const to = $('#jobRecipient');
+  if (to && to === document.activeElement && to.value !== to.defaultValue) return;
   const draft = $('#jobFixInput') ? $('#jobFixInput').value : '';
   panelHtmlShowing = html;
   body.innerHTML = html;
