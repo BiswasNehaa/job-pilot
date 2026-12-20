@@ -84,6 +84,11 @@ function buildRequest(query, { maxAgeDays = 30, location = '', country } = {}) {
 function toJob(j) {
   const place = [j.job_city, j.job_state, j.job_country].filter(Boolean).join(', ') || j.job_location || '';
   const publisher = String(j.job_publisher || '').trim();
+  const timestamp = j.job_posted_at_timestamp ? Number(j.job_posted_at_timestamp) * 1000 : NaN;
+  const published = new Date(timestamp);
+  const publishedAt = Number.isFinite(Date.parse(j.job_posted_at_datetime_utc))
+    ? j.job_posted_at_datetime_utc
+    : Number.isFinite(published.getTime()) ? published.toISOString() : '';
   return {
     id: `jsearch-${j.job_id}`,
     // "JSearch · LinkedIn" — the dashboard shows where it really came from.
@@ -93,8 +98,7 @@ function toJob(j) {
     location: (j.job_is_remote ? 'Remote · ' : '') + place,
     url: j.job_apply_link || j.job_google_link || '',
     salary: j.job_min_salary ? `${Math.round(j.job_min_salary)}–${Math.round(j.job_max_salary || j.job_min_salary)}` : '',
-    publishedAt: j.job_posted_at_datetime_utc
-      || (j.job_posted_at_timestamp ? new Date(j.job_posted_at_timestamp * 1000).toISOString() : ''),
+    publishedAt,
     description: String(j.job_description || '').replace(/\s+/g, ' ').trim().slice(0, 5000)
   };
 }
@@ -125,8 +129,9 @@ async function searchJSearch(query, opts = {}) {
   if (!res.ok) throw new Error('JSearch did not answer just now');
   const data = await res.json();
   // search-v2 answers { data: { jobs, cursor } }; the old /search answered { data: [...] }.
-  const list = Array.isArray(data.data) ? data.data : (data.data?.jobs || []);
-  return list.map(toJob);
+  const list = Array.isArray(data?.data) ? data.data : data?.data?.jobs;
+  if (!Array.isArray(list)) return [];
+  return list.filter(job => typeof job?.job_id === 'string' ? job.job_id.trim() : Number.isFinite(job?.job_id)).map(toJob);
 }
 
 module.exports = { searchJSearch, isConfigured, jsearchConfig, usage, buildRequest, toJob, datePosted, today };

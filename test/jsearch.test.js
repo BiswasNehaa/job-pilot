@@ -66,6 +66,22 @@ test('a JSearch result becomes a JobPilot job that says where it came from', () 
   assert.ok(job.publishedAt.startsWith('2026-'));
 });
 
+test('a bad date or incomplete result does not discard the rest of the page', async t => {
+  setSettings({ jsearchKey: 'test-key-not-real', jsearchDailyLimit: 6, jsearchUsage: { date: js.today(), count: 0 } });
+  t.mock.method(global, 'fetch', async () => ({
+    ok: true,
+    json: async () => ({ data: { jobs: [
+      { job_id: 'bad-date', job_posted_at_timestamp: 'invalid' },
+      null,
+      { job_id: 'valid', job_posted_at_datetime_utc: '2026-11-18T00:00:00Z' }
+    ] } })
+  }));
+  const jobs = await js.searchJSearch('Engineer');
+  assert.deepStrictEqual(jobs.map(job => [job.id, job.publishedAt]), [
+    ['jsearch-bad-date', ''], ['jsearch-valid', '2026-11-18T00:00:00Z']
+  ]);
+});
+
 test('the daily limit stops calls before they are made', async () => {
   setSettings({ jsearchKey: 'test-key-not-real', jsearchDailyLimit: 0 });
   await assert.rejects(() => js.searchJSearch('AI Engineer'), /used up/);
