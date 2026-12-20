@@ -365,6 +365,12 @@ function restoreApplications(db, ids) {
 
 app.delete('/api/applications/:id', (req, res) => {
   const db = load();
+  if (req.query.fromRow === 'true') {
+    const job = db.applications.find(a => a.id === req.params.id);
+    if (!job || job.appliedAt || !['discovered', 'approved'].includes(job.status)) {
+      return res.status(409).json({ error: 'This job changed since the list was loaded. Open it to see your options.' });
+    }
+  }
   skipApplications(db, [req.params.id]);
   save();
   res.json({ ok: true });

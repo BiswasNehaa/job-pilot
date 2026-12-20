@@ -1085,13 +1085,14 @@ async function skipFromRow(id) {
   const a = state.applications.find(x => x.id === id);
   if (!a) return;
   try {
-    await api(`/api/applications/${id}`, { method: 'DELETE' });
+    const endpoint = `/api/applications/${encodeURIComponent(id)}`;
+    await api(`${endpoint}?fromRow=true`, { method: 'DELETE' });
     state.applications = state.applications.filter(x => x.id !== id);
     // Gone from the list at once; the refresh below brings the counts up to date.
     document.querySelector(`#mount-jobs [data-job="${CSS.escape(id)}"]`)?.remove();
     toastAction(`Skipped ${a.title} at ${a.company}. It won't come back.`, 'Undo', async () => {
       try {
-        await api(`/api/applications/${id}/restore`, { method: 'POST' });
+        await api(`${endpoint}/restore`, { method: 'POST' });
         toast('Back on your list');
         refresh();
       } catch (err) { toast(err.message, true); }

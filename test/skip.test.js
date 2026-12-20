@@ -26,9 +26,10 @@ jobs.searchJobs = async () => ({ jobs: [job()], source: 'Test', filtered: 0 });
 const { app } = require('../server/index');
 const { discover } = require('../server/discovery');
 
-function del(server, id) {
+function del(server, id, { fromRow = false } = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port: server.address().port, path: `/api/applications/${id}`, method: 'DELETE' },
+    const path = `/api/applications/${encodeURIComponent(id)}${fromRow ? '?fromRow=true' : ''}`;
+    const req = http.request({ host: '127.0.0.1', port: server.address().port, path, method: 'DELETE' },
       res => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
     req.on('error', reject);
     req.end();
@@ -109,6 +110,7 @@ test('Skip all weak fits takes only unapplied jobs, and Undo brings them all bac
   db.save();
   const server = app.listen(0);
   try {
+    assert.strictEqual(await del(server, 'p1', { fromRow: true }), 409, 'a stale row cannot remove an applied job');
     const r = await postJson(server, '/api/applications/skip', { ids: ['w1', 'w2', 'p1', 'strong', 'written'] });
     assert.strictEqual(r.skipped, 2, 'the applied job is never skipped in bulk');
     assert.deepStrictEqual(db.load().applications.map(a => a.id), ['p1', 'strong', 'written']);
