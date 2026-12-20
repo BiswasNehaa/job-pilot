@@ -357,10 +357,13 @@ round sensible (the default is 50) and expect occasional throttling if you push 
   haven't applied to yet.
 - **Skip a job** — the *Skip* menu in a job's panel: *I already applied* (tracks it and
   reminds you to follow up), *They said no* (moves it to Closed) or *Not interested* (removes
-  it and keeps it out of later searches). Row and bulk skips offer Undo for 10 minutes.
-- **Stop** — while JobPilot is finding, writing or sending, a *Stop* button finishes the job in
-  hand and stops; nothing already done is undone. Writing more than 3 applications asks first,
-  since each one takes about a minute with a Claude subscription and uses your AI allowance.
+  it and keeps it out of later searches). Use *Undo* in the toast or *My jobs → Recently
+  skipped* to bring a job back within 10 minutes.
+- **Stop** — while writing or sending, *Stop* finishes the current job and leaves the rest
+  untouched. During a search, it waits for the current source search or scoring request to
+  finish, discards the unfinished results, and keeps any matches already added. Writing more
+  than 3 applications asks first, since each one takes about a minute with a Claude
+  subscription and uses your AI allowance.
 - **One search at a time** — searches wait for earlier searches so they can see the jobs
   already added. If batch fetching is already running, another request joins it.
 - **City names** — places that go by two names match either way (Bangalore/Bengaluru,
