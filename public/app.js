@@ -1255,11 +1255,11 @@ async function markExpired(id, { fromDrawer = false } = {}) {
 
 Mark the advert as expired anyway? It moves to Closed and we stop chasing it.`)) return;
   try {
-    await api(`/api/applications/${id}/expired`, { method: 'POST' });
+    await api(`/api/applications/${encodeURIComponent(id)}/expired`, { method: 'POST' });
     if (fromDrawer) closeDrawer();
     toastAction(`${a.title} at ${a.company} moved to Closed (advert expired).`, 'Undo', async () => {
       try {
-        await api(`/api/applications/${id}/expired/undo`, { method: 'POST' });
+        await api(`/api/applications/${encodeURIComponent(id)}/expired/undo`, { method: 'POST' });
         toast('Back where it was');
         refresh();
       } catch (err) { toast(err.message, true); }
@@ -1321,7 +1321,7 @@ async function checkWhenOpened(a) {
   if (!['discovered', 'approved', 'ready', 'action'].includes(a.status) || a.appliedAt) return;
   try {
     const before = a.openCheck && a.openCheck.verdict;
-    const r = await api(`/api/applications/${a.id}/check`, { method: 'POST' });
+    const r = await api(`/api/applications/${encodeURIComponent(a.id)}/check`, { method: 'POST' });
     const b = r.application;
     if (!b) return;
     if (b.status === 'closed') {

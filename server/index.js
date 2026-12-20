@@ -124,7 +124,7 @@ app.post('/api/jobs/rescore', async (req, res) => {
   try {
     if (!load().profile) return res.status(400).json({ error: 'Upload your CV first' });
     if (!llm.hasKey()) return res.status(409).json({ error: "The writer isn't connected, so we can't score these yet. Connect it in Settings, then try again." });
-    res.json(await batch.rescoreJobs(Array.isArray(req.body.ids) ? req.body.ids : []));
+    res.json(await batch.rescoreJobs(Array.isArray(req.body?.ids) ? req.body.ids : []));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -302,6 +302,8 @@ app.patch('/api/applications/:id', (req, res) => {
     if (status === 'applied' && !a.appliedAt) a.appliedAt = now();
     logActivity(`${a.title} at ${a.company} moved to "${status}"`, 'move');
   }
+  // Reopened: why it was closed no longer applies, nor does undoing that.
+  if (a.status !== 'closed') { delete a.closedReason; delete a.closedAt; delete a.beforeExpired; }
   if (notes !== undefined) a.notes = notes;
   if (recipientEmail !== undefined) {
     a.recipientEmail = recipientEmail.trim();
@@ -449,7 +451,7 @@ app.post('/api/applications/skip', (req, res) => {
   const db = load();
   const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(String);
   const allowed = new Set(db.applications.filter(a =>
-    ['discovered', 'approved'].includes(a.status) && !a.appliedAt && !a.tailored && (a.matchScore || 0) < 55
+    ['discovered', 'approved'].includes(a.status) && !a.appliedAt && !a.tailored && !llm.isRoughGuess(a) && (a.matchScore || 0) < 55
   ).map(a => a.id));
   const n = skipApplications(db, ids.filter(id => allowed.has(id)));
   if (n) logActivity(`Skipped ${n} job${n === 1 ? '' : 's'} you weren't interested in`, 'move');

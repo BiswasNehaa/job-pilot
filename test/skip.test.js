@@ -158,6 +158,7 @@ test('reset removes skipped history and prevents restoring a saved draft', async
 
 test('Expired moves a job to Closed, keeps it out of later searches, and Undo puts it back', async () => {
   const d = db.load();
+  d.profile = { name: 'Test', skills: ['Python'], years_experience: 0 };
   d.applications = [];
   d.skipped = [];
   db.save();
@@ -181,5 +182,16 @@ test('Expired moves a job to Closed, keeps it out of later searches, and Undo pu
     assert.strictEqual(back.application.closedReason, undefined);
     assert.strictEqual(back.application.beforeExpired, undefined);
     assert.strictEqual(await post(server, `/api/applications/${a.id}/expired/undo`), 404, 'nothing left to undo');
+
+    // Marked expired by mistake, then "I already applied": a late Undo must not
+    // take that back, and the job is no longer described as closed.
+    await postJson(server, `/api/applications/${a.id}/expired`, {});
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/applications/${a.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'applied' }) });
+    const { application } = await res.json();
+    assert.strictEqual(application.status, 'applied');
+    assert.strictEqual(application.closedReason, undefined);
+    assert.strictEqual(await post(server, `/api/applications/${a.id}/expired/undo`), 404);
+    assert.strictEqual(db.load().applications[0].status, 'applied');
   } finally { server.close(); }
 });
