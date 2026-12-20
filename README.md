@@ -316,10 +316,10 @@ JSearch reads Google's job search, which already collects LinkedIn, Indeed, Nauk
 and company career pages, so one search brings in all of them, through a proper paid API
 instead of scraping those sites. It is the easiest way to get real jobs in your own city.
 
-- **Cost:** free plan on RapidAPI (about 200 requests a month), paid plans above that. Each
-  search uses one request.
+- **Cost:** JSearch offers free and paid plans on RapidAPI. Each search uses one request;
+  check your RapidAPI plan for its current monthly allowance.
 - **Daily limit:** JobPilot stops calling JSearch for the day once it reaches your limit
-  (default 6, which keeps a free plan going all month). Settings shows how many it used today.
+  (default 6). Settings shows how many requests it used today.
 - **Where it comes from:** each job shows its real board, e.g. *JSearch · LinkedIn*.
 
 **Set it up:** make an account at [rapidapi.com](https://rapidapi.com/letscrape-6bRBa3QguO5/api/jsearch),
@@ -345,23 +345,24 @@ round sensible (the default is 50) and expect occasional throttling if you push 
 - **Fact-check** — every tailored CV and email passes a second AI review that strips invented
   skills and claims before anything goes out. When it corrects something, the job's panel says
   so.
-- **Experience matching** — the scorer reads every line that states the years of experience a
-  job needs, not just the start of the description. A role that needs at least 2 more years
-  than you have, or a senior title when you have under 2 years, is capped at 35, so it never
-  shows as a good fit. Intern, graduate, junior and entry-level roles get a small boost for
+- **Experience matching** — the scorer sees the start of the description plus up to six
+  experience-related excerpts from later in the advert. When JobPilot detects a role that
+  needs at least 2 more years than you have, or a senior title when you have under 2 years,
+  it caps the score at 35. Intern, graduate, junior and entry-level roles get a small boost for
   early-career profiles. Set your years of experience in your profile for this to work.
 - **Closed and expired adverts left out** — before new jobs are scored, JobPilot drops adverts
   whose stated application deadline has passed, whose page is gone (404/410), or whose page
   says the job is closed or filled. Anything uncertain is kept. The activity line says how
-  many were left out.
+  many were left out. Under *My jobs*, use *Check which are still open* to recheck jobs you
+  haven't applied to yet.
 - **Skip a job** — the *Skip* menu in a job's panel: *I already applied* (tracks it and
   reminds you to follow up), *They said no* (moves it to Closed) or *Not interested* (removes
-  it). Whichever you pick, later searches never bring that job back.
+  it and keeps it out of later searches). Row and bulk skips offer Undo for 10 minutes.
 - **Stop** — while JobPilot is finding, writing or sending, a *Stop* button finishes the job in
   hand and stops; nothing already done is undone. Writing more than 3 applications asks first,
   since each one takes about a minute with a Claude subscription and uses your AI allowance.
-- **One search at a time** — a search started while another is running waits for it, so the
-  same job is never added twice.
+- **One search at a time** — searches wait for earlier searches so they can see the jobs
+  already added. If batch fetching is already running, another request joins it.
 - **City names** — places that go by two names match either way (Bangalore/Bengaluru,
   Gurgaon/Gurugram, Bombay/Mumbai and more), so jobs aren't thrown away over spelling.
 - **Liveness check** — each posting is re-fetched right before sending; expired jobs are
