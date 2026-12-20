@@ -47,3 +47,11 @@ test('two searches at once add each job only once', async () => {
   const titles = db.load().applications.map(a => `${a.company}|${a.title}`).sort();
   assert.deepStrictEqual(titles, ['Ametek|AI Engineer', 'Epifi|AI Engineering Intern']);
 });
+
+test('a queued search does not run against a newly selected profile', async () => {
+  const search = discover('AI Engineer');
+  db.createProfile();
+  db.load().profile = { name: 'Other candidate' };
+  await assert.rejects(search, /active profile changed/);
+  assert.deepStrictEqual(db.load().applications, []);
+});

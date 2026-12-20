@@ -37,19 +37,21 @@ function rankBoosts(job, preferredTitles = []) {
 // and added the same openings twice. Searches now queue behind each other.
 let searchQueue = Promise.resolve();
 function discover(...args) {
-  const run = searchQueue.then(() => discoverNow(...args));
+  const db = load();
+  const run = searchQueue.then(() => discoverNow(db, ...args));
   searchQueue = run.catch(() => {});
   return run;
 }
 
-async function discoverNow(query, { activityLabel = 'Job search', limit = 10, maxAdd = Infinity } = {}) {
-  const db = load();
+async function discoverNow(db, query, { activityLabel = 'Job search', limit = 10, maxAdd = Infinity } = {}) {
+  if (load() !== db) throw new Error('The active profile changed. Start the search again.');
   if (!db.profile) throw new Error('Upload your CV first');
   // Default query priority: user's preferred title > CV-derived role > CV title
   const preferredTitle = require('./jobs').jobPrefs().titles[0];
   const q = (query || preferredTitle || db.profile.target_roles?.[0] || db.profile.title || 'software').trim();
 
   const { jobs, source, filtered, note } = await searchJobs(q, limit);
+  if (load() !== db) throw new Error('The active profile changed. Start the search again.');
 
   // A silent zero is a dead end for the user — say WHY nothing came through.
   if (!jobs.length && note) {
@@ -88,6 +90,7 @@ async function discoverNow(query, { activityLabel = 'Job search', limit = 10, ma
   }
 
   const scores = fresh.length ? await llm.scoreJobs(db.profile, fresh) : {};
+  if (load() !== db) throw new Error('The active profile changed. Start the search again.');
 
   // strongest first (fit + bonuses), so a maxAdd cap keeps the best ones
   const preferredTitles = require('./jobs').jobPrefs().titles;

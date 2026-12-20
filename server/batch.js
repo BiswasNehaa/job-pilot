@@ -68,10 +68,15 @@ function applySendingMode() {
 // started again: a second one would only repeat the same searches.
 let fetchInFlight = null;
 function fetchBatch(target) {
-  if (!fetchInFlight) {
-    fetchInFlight = fetchBatchNow(target).finally(() => { fetchInFlight = null; });
+  const db = load();
+  if (fetchInFlight && fetchInFlight.db !== db) {
+    return Promise.reject(new Error('A search from another profile is still finishing. Try again shortly.'));
   }
-  return fetchInFlight;
+  if (!fetchInFlight) {
+    const promise = fetchBatchNow(target).finally(() => { fetchInFlight = null; });
+    fetchInFlight = { db, promise };
+  }
+  return fetchInFlight.promise;
 }
 
 async function fetchBatchNow(target) {
@@ -116,6 +121,7 @@ async function fetchBatchNow(target) {
     } catch (err) {
       console.error(`batch fetch "${q}" failed:`, err.message);
     }
+    if (load() !== db) throw new Error('The active profile changed. Start the search again.');
   }
   const cost = costs.endRun(runStart);
   runs.addToRun({ found: added }, cost);
