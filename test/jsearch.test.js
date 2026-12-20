@@ -87,6 +87,19 @@ test('a connection failure does not use up a daily search', async () => {
   }
 });
 
+test('an in-flight search reserves the last request in the daily limit', async t => {
+  setSettings({ jsearchKey: 'test-key-not-real', jsearchDailyLimit: 1, jsearchUsage: { date: js.today(), count: 0 } });
+  let finish;
+  const fetch = t.mock.method(global, 'fetch', () => new Promise(resolve => { finish = resolve; }));
+  const search = js.searchJSearch('First');
+  await assert.rejects(() => js.searchJSearch('Second'), /used up/);
+  assert.strictEqual(fetch.mock.callCount(), 1);
+  assert.strictEqual(fetch.mock.calls[0].arguments[1].redirect, 'manual');
+  finish({ ok: true, status: 200, json: async () => ({ data: { jobs: [] } }) });
+  await search;
+  assert.strictEqual(js.usage().used, 1);
+});
+
 test('the daily count follows the local date, not UTC', () => {
   // 00:30 on 19 Nov on this computer's clock is still 19 Nov, whatever UTC says.
   assert.strictEqual(js.today(new Date(2026, 10, 19, 0, 30)), '2026-11-19');
