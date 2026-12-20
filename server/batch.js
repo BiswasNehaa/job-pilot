@@ -101,7 +101,11 @@ async function fetchBatch(target) {
     const remaining = target - pending;
     const limit = Math.min(25, Math.max(10, remaining));
     try {
-      const r = await discover(q, { activityLabel: 'Batch fetch', limit, maxAdd: remaining });
+      const r = await discover(q, {
+        activityLabel: 'Batch fetch', limit, maxAdd: remaining,
+        shouldStop: () => runs.stoppedSince(stopToken)
+      });
+      if (r.stopped) { stopped = true; break; }
       added += r.added;
       skipped += r.skipped;
       if (r.note) notes.add(r.note);
@@ -119,7 +123,9 @@ async function fetchBatch(target) {
   const discovered = load().applications.filter(a => a.status === 'discovered').length;
   // Never end a fetch with an unexplained zero — say what blocked it.
   let reason = '';
-  if (!used.length) {
+  if (stopped) {
+    logActivity(`Batch fetch stopped: ${added} new matches added across ${used.length} completed searches`, 'search');
+  } else if (!used.length) {
     const waiting = pendingCount();
     // The day's activity is rewritten for the Home feed by its exact shape —
     // leave this line's wording alone. What a person reads is `reason`, below.
@@ -129,7 +135,7 @@ async function fetchBatch(target) {
   } else {
     // sources ran but produced nothing → the toast must carry the WHY
     if (!added && notes.size) reason = [...notes].join(' · ');
-    logActivity(`Batch fetch done: ${added} new matches (${skipped} poor fits filtered) across ${used.length} searches${stopped ? ' (stopped by you)' : ''} · cost ${costs.fmt(cost.usd)}`, 'search');
+    logActivity(`Batch fetch done: ${added} new matches (${skipped} poor fits filtered) across ${used.length} searches · cost ${costs.fmt(cost.usd)}`, 'search');
   }
   save();
   return { added, skipped, queries: used, discovered, target, cost, reason, stopped };

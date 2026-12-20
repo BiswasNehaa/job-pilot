@@ -13,6 +13,11 @@ process.env.OPENAI_API_KEY = '';
 process.env.ANTHROPIC_API_KEY = '';
 
 const db = require('../server/db');
+const jobs = require('../server/jobs');
+jobs.searchJobs = async () => ({
+  source: 'Sample',
+  jobs: ['found1', 'found2', 'found3'].map(id => ({ id, title: 'Engineer', company: id, description: '' }))
+});
 const llm = require('../server/llm');
 llm.tailorApplication = async () => {
   await new Promise(r => setTimeout(r, 40)); // the AI is slow; that's why Stop matters
@@ -71,4 +76,22 @@ test('Stop during sending reports the unsent jobs and leaves them ready', async 
   assert.strictEqual(result.simulated, 1);
   assert.strictEqual(send.mock.callCount(), 1);
   assert.deepStrictEqual(d.applications.map(a => a.status), ['applied', 'ready']);
+});
+
+test('Stop during the last search reports cancellation and does not add unfinished matches', async t => {
+  const d = db.load();
+  d.profile = { name: 'Test', title: 'Engineer', skills: [] };
+  d.applications = [];
+  db.save();
+
+  const score = t.mock.method(llm, 'scoreJobs', async (profile, found, { shouldStop }) => {
+    runs.requestStop();
+    assert.strictEqual(shouldStop(), true);
+    return Object.fromEntries(found.map(job => [job.id, { score: 80, reasons: [] }]));
+  });
+  const result = await batch.fetchBatch(3);
+  assert.strictEqual(score.mock.callCount(), 1);
+  assert.strictEqual(result.stopped, true);
+  assert.strictEqual(result.added, 0);
+  assert.deepStrictEqual(d.applications, []);
 });
