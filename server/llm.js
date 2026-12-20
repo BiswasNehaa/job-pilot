@@ -543,9 +543,9 @@ function requiredYears(text) {
       if (!n || n > 20) continue;
       const before = clause.slice(0, match.index);
       const after = clause.slice(match.index + match[0].length);
-      const minimum = /\b(?:at least|minimum(?: of)?|min)\s*$/i;
-      const candidate = /^[\s•*-]*(?:(?:requirements?|qualifications?|experience)\s*:\s*)?(?:(?:you (?:must |should |will )?|candidates? (?:must |should ))?(?:have|need|bring|require)\s+)?$/i.test(before.replace(minimum, ''));
-      const experience = /^\s+(?:of\s+)?(?:[\w/-]+\s+){0,6}(?:experience|exp)\b/i.test(after);
+      const minimum = /\b(?:at least|(?:a\s+)?minimum(?: of)?|min)\s*$/i;
+      const candidate = /^[\s•*-]*(?:(?:required|requirements?|qualifications?|experience)\s*:\s*)?(?:(?:you\s+|candidates?\s+)?(?:(?:must|should|will)\s+)?(?:have|need|bring|require)\s+)?$/i.test(before.replace(minimum, ''));
+      const experience = /^(?:['’])?\s+(?:of\s+)?(?:[\w/-]+\s+){0,6}(?:experience|exp)\b/i.test(after);
       if (candidate && (minimum.test(before) || experience) && (max === null || n > max)) max = n;
     }
   }
