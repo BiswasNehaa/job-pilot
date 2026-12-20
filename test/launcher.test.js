@@ -16,10 +16,13 @@ test('an empty or half-installed node_modules counts as not installed', () => {
 
   fs.mkdirSync(path.join(root, 'node_modules', 'express'));
   fs.writeFileSync(path.join(root, 'node_modules', 'express', 'package.json'), '{}');
+  assert.strictEqual(missingDependency(root), 'express', 'manifest survived but entry file is missing');
+  fs.writeFileSync(path.join(root, 'node_modules', 'express', 'index.js'), '');
   assert.strictEqual(missingDependency(root), 'multer', 'half installed');
 
   fs.mkdirSync(path.join(root, 'node_modules', 'multer'));
   fs.writeFileSync(path.join(root, 'node_modules', 'multer', 'package.json'), '{}');
+  fs.writeFileSync(path.join(root, 'node_modules', 'multer', 'index.js'), '');
   assert.strictEqual(missingDependency(root), null, 'all there');
 });
 
