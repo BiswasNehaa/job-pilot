@@ -90,7 +90,7 @@ test('the daily limit stops calls before they are made', async () => {
 test('a connection failure does not use up a daily search', async () => {
   setSettings({ jsearchKey: 'test-key-not-real', jsearchDailyLimit: 6, jsearchUsage: { date: js.today(), count: 0 } });
   const realFetch = global.fetch;
-  global.fetch = async () => { throw new TypeError('fetch failed'); };
+  global.fetch = async () => { throw new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } }); };
   try {
     await assert.rejects(() => js.searchJSearch('AI Engineer'), /internet/);
     assert.strictEqual(js.usage().used, 0);
@@ -101,6 +101,17 @@ test('a connection failure does not use up a daily search', async () => {
   } finally {
     global.fetch = realFetch;
   }
+});
+
+test('a socket failure after connecting does not refund a possibly billed request', async t => {
+  setSettings({ jsearchKey: 'test-key-not-real', jsearchDailyLimit: 1, jsearchUsage: { date: js.today(), count: 0 } });
+  const fetch = t.mock.method(global, 'fetch', async () => {
+    throw new TypeError('fetch failed', { cause: { code: 'UND_ERR_SOCKET', socket: { bytesWritten: 256 } } });
+  });
+  await assert.rejects(() => js.searchJSearch('Engineer'), /could not reach/);
+  assert.strictEqual(js.usage().used, 1);
+  await assert.rejects(() => js.searchJSearch('Engineer'), /used up/);
+  assert.strictEqual(fetch.mock.callCount(), 1);
 });
 
 test('an in-flight search reserves the last request in the daily limit', async t => {

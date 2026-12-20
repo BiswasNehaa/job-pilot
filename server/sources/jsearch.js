@@ -12,6 +12,15 @@ const { load, save } = require('../db');
 
 const HOST = 'jsearch.p.rapidapi.com';
 const DEFAULT_DAILY_LIMIT = 6;
+const BEFORE_CONNECT = new Set([
+  'ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ENETDOWN', 'ENETUNREACH',
+  'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT'
+]);
+
+function didNotConnect(error) {
+  if (Array.isArray(error?.errors) && error.errors.length) return error.errors.every(didNotConnect);
+  return BEFORE_CONNECT.has(error?.code);
+}
 
 function jsearchConfig() {
   const s = load().settings || {};
@@ -118,10 +127,9 @@ async function searchJSearch(query, opts = {}) {
   try {
     res = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(20000) });
   } catch (err) {
-    // A timeout may have reached RapidAPI and been billed, so it counts. A
-    // connection failure (no internet, DNS) never left this computer, so it
-    // does not: otherwise one offline moment uses up the whole day.
-    if (err?.name !== 'TimeoutError') changeUsage(date, -1);
+    // Refund only when the failure is known to be before a connection.
+    // A timeout or a socket reset after sending may still have been billed.
+    if (didNotConnect(err?.cause || err)) changeUsage(date, -1);
     throw new Error(err?.name === 'TimeoutError' ? 'JSearch took too long to answer' : 'could not reach JSearch (check your internet connection)');
   }
   if (res.status === 401 || res.status === 403) throw new Error('RapidAPI did not accept the JSearch key — check it, and that you subscribed to JSearch on RapidAPI.');
