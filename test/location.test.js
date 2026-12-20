@@ -15,4 +15,6 @@ test('Bangalore in settings matches Bengaluru on a listing', () => {
   assert.ok(matchesLocation({ location: 'Bangalore' }, prefs));
   assert.ok(!matchesLocation({ location: 'Mumbai, Maharashtra' }, prefs));
   assert.ok(matchesLocation({ location: 'Gurugram, Haryana' }, { locations: ['gurgaon'], remoteOk: false }));
+  assert.ok(matchesLocation({ location: 'Bengaluru Urban, Karnataka' }, { locations: ['Bangalore Urban'], remoteOk: false }));
+  assert.ok(matchesLocation({ location: 'Bangalore Urban, Karnataka' }, { locations: ['Bengaluru Urban'], remoteOk: false }));
 });

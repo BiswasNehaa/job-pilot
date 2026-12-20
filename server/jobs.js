@@ -152,9 +152,11 @@ const PLACE_ALIASES = [
   ['calcutta', 'kolkata'], ['madras', 'chennai'], ['delhi', 'new delhi', 'ncr'],
   ['poona', 'pune'], ['trivandrum', 'thiruvananthapuram'], ['mysore', 'mysuru']
 ];
-function placeNames(p) {
-  const group = PLACE_ALIASES.find(g => g.includes(p));
-  return group || [p];
+const CANONICAL_CITY = new Map(PLACE_ALIASES.flatMap(group => group.map(city => [city, group[0]])));
+const CITY_NAME = new RegExp(`\\b(?:${[...CANONICAL_CITY.keys()].sort((a, b) => b.length - a.length).join('|')})\\b`, 'g');
+
+function normalizeCityNames(place) {
+  return place.replace(CITY_NAME, city => CANONICAL_CITY.get(city));
 }
 
 // Does a job's location satisfy the user's preferred locations?
@@ -170,10 +172,13 @@ function matchesLocation(job, prefs) {
   }
   const remoteish = remoteTagged || loc === '';
   if (prefs.remoteOk && remoteish) return true;
+  const normalizedLocation = normalizeCityNames(loc);
   return prefs.locations.some(l => {
     const p = l.toLowerCase();
     if (p === 'remote') return remoteish;
-    return placeNames(p).some(name => loc.includes(name));
+    if (loc.includes(p)) return true;
+    const normalized = normalizeCityNames(p).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<!\\w)${normalized}(?!\\w)`).test(normalizedLocation);
   });
 }
 
