@@ -118,7 +118,7 @@ function probeClaudeCode() {
     } catch (err) {
       // `auth status` exits non-zero when nobody is signed in but still prints
       // its JSON — that is "installed, not signed in", not "not installed".
-      if (err && err.stdout && String(err.stdout).trim().startsWith('{')) {
+      if (err && typeof err.status === 'number' && err.stdout && String(err.stdout).trim().startsWith('{')) {
         out = String(err.stdout);
       } else {
         continue; // not installed at this path (or it failed to run) — try the next
@@ -601,7 +601,7 @@ async function scoreJobs(profile, jobs) {
   // much slower per call, so it gets smaller chunks to stay inside its timeout.
   const CHUNK = cfg().cli ? 5 : 15;
   if (jobs.length > CHUNK) {
-    const map = {};
+    const map = Object.create(null);
     for (let i = 0; i < jobs.length; i += CHUNK) {
       Object.assign(map, await scoreJobs(profile, jobs.slice(i, i + CHUNK)));
     }
@@ -638,12 +638,18 @@ ${JSON.stringify(jobList)}`
 // Whatever the writer did not score (it failed, or left a job out) gets the
 // capped keyword guess, never a silent default.
 function mapScores(profile, jobs, result) {
-  const map = {};
+  const map = Object.create(null);
   if (result && Array.isArray(result.scores)) {
     for (const s of result.scores) {
-      const job = jobs[Number(String(s.id).replace(/\D/g, '')) - 1];
+      if (!s || !/^[1-9]\d*$/.test(String(s.id))) continue;
+      const job = jobs[Number(s.id) - 1];
       if (!job || map[String(job.id)]) continue;
-      const entry = { score: Number(s.score) || 0, reasons: s.reasons || [] };
+      const raw = s.score;
+      if (typeof raw !== 'number' && !(typeof raw === 'string' && raw.trim())) continue;
+      const score = Number(raw);
+      if (!Number.isFinite(score) || score < 0 || score > 100) continue;
+      const reasons = Array.isArray(s.reasons) ? s.reasons.filter(reason => typeof reason === 'string') : [];
+      const entry = { score, reasons };
       map[String(job.id)] = applySeniority(profile, job, entry);
     }
   }

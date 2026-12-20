@@ -74,3 +74,22 @@ test('writer scores reach jobs with long ids, and left-out jobs get the capped g
   assert.ok(map.c.score <= 54, 'left-out job gets the capped guess, not 50 by default');
   assert.match(map.c.reasons[0], /rough keyword guess/);
 });
+
+test('malformed writer entries fall back without overwriting a valid score', () => {
+  const jobs = [
+    { id: '__proto__', title: 'Engineer' },
+    { id: 'b', title: 'Engineer' },
+    { id: 'c', title: 'Senior Engineer' }
+  ];
+  const map = H.mapScores({ years_experience: 0 }, jobs, { scores: [
+    null,
+    { id: '1x', score: 95 },
+    { id: '1', score: 70, reasons: ['Relevant skills'] },
+    { id: 2, score: null },
+    { id: 2, score: 101 },
+    { id: 3, score: 90, reasons: { text: 'Invalid shape' } }
+  ] });
+  assert.deepStrictEqual(map.__proto__, { score: 70, reasons: ['Relevant skills'] });
+  assert.match(map.b.reasons[0], /rough keyword guess/);
+  assert.deepStrictEqual(map.c, { score: 35, reasons: ['Senior-level title; you are early in your career'] });
+});
