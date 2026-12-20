@@ -515,7 +515,7 @@ function hasWord(lowerText, skill) {
 // a deterministic check below enforces the result even if the model ignores it.
 
 const SCORE_DESC_HEAD = 2500;
-const YEARS_RE = /\b(\d{1,2})\s*\+?\s*(?:(?:-|–|to)\s*\d{1,2}\s*\+?\s*)?(?:years?|yrs?)\b/gi;
+const YEARS_RE = /\b(\d{1,2})\s*\+?\s*(?:(?:-|–|to)\s*\d{1,2}\s*\+?\s*)?(?:years?|yrs?)\b/i;
 
 function scoringDescription(text) {
   const t = String(text || '');
@@ -523,7 +523,7 @@ function scoringDescription(text) {
   const head = t.slice(0, SCORE_DESC_HEAD);
   const later = t.slice(SCORE_DESC_HEAD)
     .split(/\n+|(?<=[.!?])\s+/)
-    .filter(s => { YEARS_RE.lastIndex = 0; return YEARS_RE.test(s); })
+    .filter(s => YEARS_RE.test(s))
     .map(s => s.trim().slice(0, 240))
     .slice(0, 6);
   return later.length
@@ -535,10 +535,11 @@ function scoringDescription(text) {
 // Company history and nice-to-haves must not trigger a hard score cap.
 function requiredYears(text) {
   const t = String(text || '');
+  const years = new RegExp(YEARS_RE, 'gi');
   let max = null;
   for (const clause of t.split(/[;\n]+|(?<=[.!?])\s+/)) {
     if (/\b(?:preferred|optional|nice[- ]to[- ]have|not required|a bonus|a plus)\b/i.test(clause)) continue;
-    for (const match of clause.matchAll(YEARS_RE)) {
+    for (const match of clause.matchAll(years)) {
       const n = Number(match[1]);
       if (!n || n > 20) continue;
       const before = clause.slice(0, match.index);

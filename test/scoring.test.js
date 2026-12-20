@@ -32,6 +32,13 @@ test('scoringDescription keeps experience lines that sit past the head', () => {
   assert.strictEqual(H.scoringDescription('short ad'), 'short ad');
 });
 
+test('a long advert does not change how later adverts are scored', () => {
+  H.scoringDescription(`${blurb}\nThis unusually detailed final line has enough leading text to put the requirement late: 7 years of experience.`);
+  const job = { title: 'Engineer', description: 'Must have 5 years of experience.' };
+  const result = H.applySeniority({ years_experience: 0 }, job, { score: 90, reasons: [] });
+  assert.strictEqual(result.score, 35);
+});
+
 test('applySeniority caps over-senior roles and boosts early-career ones for a fresher', () => {
   const fresher = { years_experience: 0 };
   const supabase = { title: 'Software Engineer AI Tooling', description: `${blurb} Have 5+ years of professional software engineering experience.` };
