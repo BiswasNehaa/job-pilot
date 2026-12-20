@@ -13,9 +13,11 @@ const blurb = 'About us. '.repeat(300); // ~3000 chars of company intro first
 test('requiredYears reads years tied to experience, ignores other numbers', () => {
   assert.strictEqual(H.requiredYears('Have 5+ years of experience in professional software engineering'), 5);
   assert.strictEqual(H.requiredYears('Minimum 3 years in backend roles'), 3);
-  assert.strictEqual(H.requiredYears('2-4 years of relevant experience; 6+ yrs experience preferred'), 6);
+  assert.strictEqual(H.requiredYears('2-4 years of relevant experience; 6+ yrs experience preferred'), 2);
   assert.strictEqual(H.requiredYears('We were founded 10 years ago and serve 5 years of data'), null);
   assert.strictEqual(H.requiredYears('No experience needed'), null);
+  assert.strictEqual(H.requiredYears('Our team brings 12 years of experience building software.'), null);
+  assert.strictEqual(H.requiredYears('You must have 5+ years of backend experience.'), 5);
 });
 
 test('scoringDescription keeps experience lines that sit past the head', () => {

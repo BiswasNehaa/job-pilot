@@ -531,21 +531,23 @@ function scoringDescription(text) {
     : head;
 }
 
-// The highest "N years of experience" the ad asks for, or null. Only counts a
-// number tied to experience ("5+ years of …experience", "at least 3 years",
-// "minimum 4 yrs"), so "founded 10 years ago" does not count.
+// Use explicit candidate requirements or standalone experience bullets.
+// Company history and nice-to-haves must not trigger a hard score cap.
 function requiredYears(text) {
   const t = String(text || '');
   let max = null;
-  YEARS_RE.lastIndex = 0;
-  let m;
-  while ((m = YEARS_RE.exec(t))) {
-    const n = Number(m[1]);
-    if (!n || n > 20) continue;
-    const before = t.slice(Math.max(0, m.index - 25), m.index).toLowerCase();
-    const after = t.slice(m.index + m[0].length, m.index + m[0].length + 70).toLowerCase();
-    const tied = /experience|exp\b/.test(after) || /(at least|minimum|min\.?|over)\s*$/.test(before);
-    if (tied && (max === null || n > max)) max = n;
+  for (const clause of t.split(/[;\n]+|(?<=[.!?])\s+/)) {
+    if (/\b(?:preferred|optional|nice[- ]to[- ]have|not required|a bonus|a plus)\b/i.test(clause)) continue;
+    for (const match of clause.matchAll(YEARS_RE)) {
+      const n = Number(match[1]);
+      if (!n || n > 20) continue;
+      const before = clause.slice(0, match.index);
+      const after = clause.slice(match.index + match[0].length);
+      const minimum = /\b(?:at least|minimum(?: of)?|min)\s*$/i;
+      const candidate = /^[\s•*-]*(?:(?:requirements?|qualifications?|experience)\s*:\s*)?(?:(?:you (?:must |should |will )?|candidates? (?:must |should ))?(?:have|need|bring|require)\s+)?$/i.test(before.replace(minimum, ''));
+      const experience = /^\s+(?:of\s+)?(?:[\w/-]+\s+){0,6}(?:experience|exp)\b/i.test(after);
+      if (candidate && (minimum.test(before) || experience) && (max === null || n > max)) max = n;
+    }
   }
   return max;
 }
