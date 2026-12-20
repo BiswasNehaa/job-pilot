@@ -39,7 +39,7 @@ async function discover(query, { activityLabel = 'Job search', limit = 10, maxAd
   const preferredTitle = require('./jobs').jobPrefs().titles[0];
   const q = (query || preferredTitle || db.profile.target_roles?.[0] || db.profile.title || 'software').trim();
 
-  const { jobs, source, filtered, note } = await searchJobs(q, limit);
+  const { jobs, source, filtered, note } = await searchJobs(q, limit, { shouldStop });
   if (shouldStop()) return { stopped: true };
 
   // A silent zero is a dead end for the user — say WHY nothing came through.

@@ -14,6 +14,7 @@ process.env.ANTHROPIC_API_KEY = '';
 
 const db = require('../server/db');
 const jobs = require('../server/jobs');
+const searchSources = jobs.searchJobs;
 jobs.searchJobs = async () => ({
   source: 'Sample',
   jobs: ['found1', 'found2', 'found3'].map(id => ({ id, title: 'Engineer', company: id, description: '' }))
@@ -94,4 +95,21 @@ test('Stop during the last search reports cancellation and does not add unfinish
   assert.strictEqual(result.stopped, true);
   assert.strictEqual(result.added, 0);
   assert.deepStrictEqual(d.applications, []);
+});
+
+test('Stop during a source search does not start later sources', async t => {
+  const adzuna = require('../server/sources/adzuna');
+  t.mock.method(adzuna, 'isConfigured', () => true);
+  const adzunaSearch = t.mock.method(adzuna, 'searchAdzuna', async () => {
+    runs.requestStop();
+    return [];
+  });
+  const fetch = t.mock.method(global, 'fetch', async () => {
+    throw new Error('The next source should not run');
+  });
+  const token = runs.stopToken();
+  db.load().settings = { sources: { remotive: true }, jobLocations: ['Bengaluru'] };
+  await searchSources('Engineer', 3, { shouldStop: () => runs.stoppedSince(token) });
+  assert.strictEqual(adzunaSearch.mock.callCount(), 1);
+  assert.strictEqual(fetch.mock.callCount(), 0);
 });
