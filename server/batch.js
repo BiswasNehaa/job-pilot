@@ -314,13 +314,15 @@ async function recheckSavedJobs({ maxAgeMs = 12 * 3600000 } = {}) {
     (!maxAgeMs || !a.checkedAt || now() - a.checkedAt > maxAgeMs));
   if (!jobs.length) return { checked: 0, closed: [] };
   const { open, dropped } = await filterOpenJobs(jobs, { concurrency: 4, timeoutMs: 8000 });
-  const fresh = load();
-  const byId = new Map(fresh.applications.map(a => [a.id, a]));
-  for (const j of open) { const a = byId.get(j.id); if (a) a.checkedAt = now(); }
+  if (load() !== db) return { checked: 0, closed: [] };
+  const current = new Set(db.applications.filter(a =>
+    ['discovered', 'approved'].includes(a.status) && !a.appliedAt));
+  for (const job of open) {
+    if (current.has(job)) job.checkedAt = now();
+  }
   const closed = [];
-  for (const { job, reason } of dropped) {
-    const a = byId.get(job.id);
-    if (!a || !['discovered', 'approved'].includes(a.status)) continue; // changed meanwhile
+  for (const { job: a, reason } of dropped) {
+    if (!current.has(a)) continue; // changed meanwhile
     a.status = 'closed';
     a.closedReason = reason;
     a.closedAt = a.checkedAt = now();

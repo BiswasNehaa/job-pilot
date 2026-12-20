@@ -90,7 +90,7 @@ async function verifyJobLive(job, { timeoutMs = 12000 } = {}) {
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const MON = '(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?';
-const DEADLINE_WORDS = /(deadline|closing date|apply by|apply before|applications? close[sd]?(?: on)?|closes on|last date(?: to apply)?)\s*(?:is|date)?\s*[:\-–]?\s*/gi;
+const DEADLINE_WORDS = /\b(deadline|closing date|apply by|apply before|applications? close[sd]?(?: on)?|closes on|last date(?: to apply)?)\b\s*(?:is\b|date\b)?\s*[:\-–]?\s*/gi;
 // Only unambiguous dates with a year: "16 Nov 2026", "Nov 16, 2026",
 // "2026-11-16". Slashed dates (dd/mm vs mm/dd) are skipped on purpose.
 const DATE_FORMS = [
@@ -116,6 +116,7 @@ function statedDeadline(text) {
       const year = Number(y), day = Number(d);
       if (mi < 0 || day < 1 || day > 31 || year < 2000 || year > 2100) break;
       const date = new Date(Date.UTC(year, mi, day));
+      if (date.getUTCMonth() !== mi) break;
       if (!earliest || date < earliest) earliest = date;
       break;
     }

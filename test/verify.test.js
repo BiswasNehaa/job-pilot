@@ -16,6 +16,8 @@ test('reads unambiguous deadlines and ignores vague ones', () => {
   // Real live advert: "no deadline, rolling basis" must not be read as a date.
   assert.strictEqual(statedDeadline('There is no deadline for this role, as we recruit on a rolling basis.'), null);
   assert.strictEqual(statedDeadline('Deadline: 05/12/2026'), null); // dd/mm vs mm/dd: skipped
+  assert.strictEqual(statedDeadline('Apply by 2026-02-30'), null);
+  assert.strictEqual(statedDeadline('Deadline: 31 April 2026'), null);
   assert.strictEqual(statedDeadline('We grew 300% until 2025'), null);
 });
 
