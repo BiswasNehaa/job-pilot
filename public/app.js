@@ -1057,16 +1057,17 @@ function isSkippableWeak(a) {
 }
 
 // "Skip all N weak fits": one question (it is many at once), then Undo for all.
-async function skipAllWeak() {
-  const weak = ((JobPilot.data && JobPilot.data.applications) || state.applications).filter(isSkippableWeak);
-  if (!weak.length) return;
+async function skipAllWeak(groupId) {
+  const apps = JobPilot.data?.applications || state.applications;
+  const weak = bucketise(apps).find(group => group.id === groupId)?.rows.filter(isSkippableWeak) || [];
+  if (weak.length < 2) return;
   if (!confirm(`Skip all ${weak.length} weak fits?
 
 They come off your list and later searches won't bring them back. You can undo this for 10 minutes.`)) return;
   try {
     const ids = weak.map(a => a.id);
     const r = await api('/api/applications/skip', { method: 'POST', body: { ids } });
-    for (const id of ids) document.querySelector(`#mount-jobs [data-job="${CSS.escape(id)}"]`)?.remove();
+    if (!r.skipped) { await refresh(); return toast('Those jobs are no longer eligible to skip.'); }
     toastAction(`Skipped ${r.skipped} weak fit${r.skipped === 1 ? '' : 's'}. They won't come back.`, 'Undo', async () => {
       try {
         const back = await api('/api/applications/restore', { method: 'POST', body: { ids } });
@@ -1101,7 +1102,8 @@ async function skipFromRow(id) {
 
 // A row opens the panel. Delegated, so a re-render never loses the handler.
 document.addEventListener('click', e => {
-  if (e.target.closest('#mount-jobs [data-skip-weak]')) { skipAllWeak(); return; }
+  const skipWeak = e.target.closest('#mount-jobs [data-skip-weak]');
+  if (skipWeak) { skipAllWeak(skipWeak.dataset.skipWeak); return; }
   const skip = e.target.closest('#mount-jobs [data-skip-job]');
   if (skip) { skipFromRow(skip.dataset.skipJob); return; }
   const row = e.target.closest('#mount-jobs [data-job]');

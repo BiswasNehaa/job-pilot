@@ -88,9 +88,13 @@ async function discover(query, { activityLabel = 'Job search', limit = 10, maxAd
     return { job, score: s.score, reasons: s.reasons || [], bonus, boosts };
   }).sort((a, b) => (b.score + b.bonus) - (a.score + a.bonus));
 
+  // A job can be skipped while scoring is in progress.
+  const skippedIds = new Set((db.skipped || []).map(s => s.id));
+  const skippedKeys = new Set((db.skipped || []).map(s => s.key));
   let added = 0, skipped = 0;
   for (const r of ranked) {
     if (added >= maxAdd) break;
+    if (skippedIds.has(r.job.id) || skippedKeys.has(canonicalKey(r.job))) continue;
     if (r.score < MIN_SCORE) { skipped++; continue; }
     db.applications.push({
       ...r.job,

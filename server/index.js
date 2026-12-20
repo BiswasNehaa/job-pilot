@@ -352,8 +352,9 @@ function skipApplications(db, ids) {
 }
 function restoreApplications(db, ids) {
   let n = 0;
+  const cutoff = now() - UNDO_MS;
   for (const id of ids) {
-    const i = (db.skipped || []).findIndex(s => s.id === id && s.record);
+    const i = (db.skipped || []).findIndex(s => s.id === id && s.record && s.at > cutoff);
     if (i === -1) continue;
     const [entry] = db.skipped.splice(i, 1);
     if (!db.applications.some(a => a.id === entry.record.id)) db.applications.push(entry.record);
@@ -369,11 +370,13 @@ app.delete('/api/applications/:id', (req, res) => {
   res.json({ ok: true });
 });
 
-// Skip many at once ("Skip all weak fits"). Only jobs not yet applied to.
+// Recheck eligibility in case a job changed since the list was rendered.
 app.post('/api/applications/skip', (req, res) => {
   const db = load();
   const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(String);
-  const allowed = new Set(db.applications.filter(a => !a.appliedAt && ['discovered', 'approved'].includes(a.status)).map(a => a.id));
+  const allowed = new Set(db.applications.filter(a =>
+    ['discovered', 'approved'].includes(a.status) && !a.appliedAt && !a.tailored && (a.matchScore || 0) < 55
+  ).map(a => a.id));
   const n = skipApplications(db, ids.filter(id => allowed.has(id)));
   if (n) logActivity(`Skipped ${n} job${n === 1 ? '' : 's'} you weren't interested in`, 'move');
   save();

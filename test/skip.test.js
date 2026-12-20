@@ -79,6 +79,9 @@ test('Undo brings a skipped job back exactly as it was', async () => {
     assert.strictEqual(back[0].matchScore, 77);
     assert.strictEqual((db.load().skipped || []).length, 0, 'no longer marked as skipped');
     assert.strictEqual(await post(server, '/api/applications/u1/restore'), 404, 'nothing left to restore');
+    assert.strictEqual(await del(server, 'u1'), 200);
+    db.load().skipped[0].at -= 11 * 60 * 1000;
+    assert.strictEqual(await post(server, '/api/applications/u1/restore'), 404, 'expired Undo cannot restore a job');
   } finally { server.close(); }
 });
 
@@ -98,18 +101,20 @@ test('Skip all weak fits takes only unapplied jobs, and Undo brings them all bac
   d.applications = [
     { id: 'w1', title: 'AWS Architect', company: 'A', status: 'discovered', matchScore: 20 },
     { id: 'w2', title: 'DevOps', company: 'B', status: 'discovered', matchScore: 30 },
-    { id: 'p1', title: 'Applied one', company: 'C', status: 'applied', appliedAt: Date.now(), matchScore: 25 }
+    { id: 'p1', title: 'Applied one', company: 'C', status: 'applied', appliedAt: Date.now(), matchScore: 25 },
+    { id: 'strong', status: 'discovered', matchScore: 85 },
+    { id: 'written', status: 'approved', matchScore: 30, tailored: { cv: 'draft' } }
   ];
   d.skipped = [];
   db.save();
   const server = app.listen(0);
   try {
-    const r = await postJson(server, '/api/applications/skip', { ids: ['w1', 'w2', 'p1'] });
+    const r = await postJson(server, '/api/applications/skip', { ids: ['w1', 'w2', 'p1', 'strong', 'written'] });
     assert.strictEqual(r.skipped, 2, 'the applied job is never skipped in bulk');
-    assert.deepStrictEqual(db.load().applications.map(a => a.id), ['p1']);
+    assert.deepStrictEqual(db.load().applications.map(a => a.id), ['p1', 'strong', 'written']);
     const back = await postJson(server, '/api/applications/restore', { ids: ['w1', 'w2'] });
     assert.strictEqual(back.restored, 2);
-    assert.deepStrictEqual(db.load().applications.map(a => a.id).sort(), ['p1', 'w1', 'w2']);
+    assert.deepStrictEqual(db.load().applications.map(a => a.id).sort(), ['p1', 'strong', 'w1', 'w2', 'written']);
   } finally { server.close(); }
 });
 
