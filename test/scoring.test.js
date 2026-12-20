@@ -156,3 +156,27 @@ test('re-scoring replaces keyword guesses only, and keeps the guess when the wri
   assert.ok(llm.isRoughGuess(by.missed));
   assert.strictEqual(by.real.matchScore, 60);
 });
+
+test('switching profile while re-scoring never puts one CV\'s scores on another\'s jobs', async () => {
+  const db = require('../server/db');
+  assert.strictEqual(db.DATA_DIR, process.env.JOBPILOT_DATA, 'never the real data folder');
+  const llm = require('../server/llm');
+  const batch = require('../server/batch');
+  const guess = () => ({ id: 'same', title: 'AI role', status: 'discovered', matchScore: 40,
+    matchReasons: llm.scoringHelpers.keywordScore({ skills: [] }, { title: 'AI role', description: '' }).reasons });
+  const first = db.load();
+  first.profile = { years_experience: 0, skills: ['python'] };
+  first.applications = [guess()];
+  db.save();
+  const realScore = llm.scoreJobs;
+  llm.scoreJobs = async () => {
+    db.createProfile();
+    db.load().applications = [guess()];
+    db.save();
+    return { same: { score: 90, reasons: ['Python match'] } };
+  };
+  try {
+    await assert.rejects(batch.rescoreJobs(['same']), /profile changed/);
+  } finally { llm.scoreJobs = realScore; }
+  assert.strictEqual(db.load().applications[0].matchScore, 40);
+});

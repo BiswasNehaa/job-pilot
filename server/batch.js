@@ -385,11 +385,13 @@ Closed before you applied: ${reason}`).trim();
 // CV): a fresh look at the advert. A clearly closed one moves to Closed.
 // Checked in the last `maxAgeMs`: the earlier answer stands.
 async function recheckOne(id, { maxAgeMs = 30 * 60000 } = {}) {
-  const a = load().applications.find(x => x.id === id);
+  const db = load();
+  const a = db.applications.find(x => x.id === id);
   if (!a || !NOT_APPLIED_YET.includes(a.status) || a.appliedAt) return a || null;
   if (maxAgeMs && a.openCheck && a.openCheck.at && now() - a.openCheck.at < maxAgeMs) return a;
   const v = await verifyJobLive(a, { timeoutMs: 8000 });
-  const b = load().applications.find(x => x.id === id); // fresh copy: the check took a while
+  if (load() !== db) return null; // another profile is open now
+  const b = db.applications.find(x => x.id === id); // it may have changed while we looked
   if (!b || !NOT_APPLIED_YET.includes(b.status) || b.appliedAt) return b || null;
   b.checkedAt = now();
   b.openCheck = { verdict: v.verdict, reason: v.reason, at: now() };
@@ -417,13 +419,14 @@ async function rescoreJobs(ids) {
     NOT_APPLIED_YET.includes(a.status) && !a.appliedAt && llm.isRoughGuess(a)).slice(0, RESCORE_MAX);
   if (!jobs.length) return { scored: 0, failed: 0 };
   const scores = await llm.scoreJobs(db.profile, jobs);
-  const fresh = load(); // scoring takes a while: the list may have changed
+  // These scores are for this CV: never put them on another profile's jobs.
+  if (load() !== db) throw new Error('The active profile changed. Start the scoring again.');
   const preferredTitles = require('./jobs').jobPrefs().titles;
   let scored = 0, failed = 0;
   for (const { id } of jobs) {
     const entry = scores[String(id)];
     if (!entry || llm.isRoughGuess(entry)) { failed++; continue; }
-    const a = fresh.applications.find(x => x.id === id);
+    const a = db.applications.find(x => x.id === id); // it may have been skipped meanwhile
     if (!a) continue;
     const { bonus, boosts } = rankBoosts(a, preferredTitles);
     a.matchScore = Math.round(entry.score);
@@ -432,7 +435,7 @@ async function rescoreJobs(ids) {
     scored++;
   }
   if (scored) {
-    fresh.applications.sort((a, b) => (b.rankScore || b.matchScore || 0) - (a.rankScore || a.matchScore || 0));
+    db.applications.sort((a, b) => (b.rankScore || b.matchScore || 0) - (a.rankScore || a.matchScore || 0));
     save();
   }
   return { scored, failed };
