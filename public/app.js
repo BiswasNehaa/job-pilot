@@ -272,6 +272,7 @@ async function refresh() {
   // so one screen failing can never stop another screen seeing the data.
   JobPilot.data = {
     applications: state.applications,
+    recentlySkipped: appsData.recentlySkipped || [],
     stats,
     settings,
     profiles: profilesData.profiles,
@@ -941,7 +942,7 @@ function jobsSkeletonHtml() {
     </div>`;
 }
 
-function jobsEmptyHtml() {
+function jobsEmptyHtml(recentlySkipped) {
   return `
     <div class="jp-page">
       <h1 class="jp-title">My jobs</h1>
@@ -954,12 +955,28 @@ function jobsEmptyHtml() {
         <button class="jp-btn jp-btn--primary" id="jobsFindFirst">Find my first jobs</button>
         <p class="jp-note jp-note--center" style="margin-top:16px">Nothing goes to a company until you say so.</p>
       </div>
+      ${recentlySkipped}
     </div>`;
+}
+
+function recentlySkippedHtml(entries) {
+  const recent = entries.filter(entry => entry.expiresAt > Date.now());
+  if (!recent.length) return '';
+  return `
+    <details id="recentlySkipped" class="jp-card" style="margin-top:16px">
+      <summary>Recently skipped (${recent.length})</summary>
+      <p class="jp-note">Restore jobs within 10 minutes of skipping them.</p>
+      ${recent.map(job => `<div class="jp-row-flex">
+        <span>${esc(job.title)} at ${esc(job.company)}</span>
+        <button class="jp-btn jp-btn--secondary jp-btn--xs jp-spacer" data-restore-job="${esc(job.id)}">Undo</button>
+      </div>`).join('')}
+    </details>`;
 }
 
 function jobsScreenHtml(data) {
   const apps = data.applications || [];
-  if (!apps.length) return jobsEmptyHtml();
+  const recentlySkipped = recentlySkippedHtml(data.recentlySkipped || []);
+  if (!apps.length) return jobsEmptyHtml(recentlySkipped);
 
   const sent = data.stats ? data.stats.applied : 0;
   const sentLine = sent ? ` ${sent} sent so far.` : ' Nothing sent yet.';
@@ -1000,6 +1017,7 @@ function jobsScreenHtml(data) {
       <p class="jp-lede" style="margin:6px 0 26px">Everything JobPilot has found for you, in plain English.${sentLine}</p>
       ${running}
       ${groups}
+      ${recentlySkipped}
       <p class="jp-note jp-note--center">Open any job to read what we wrote, or to tell us what happened.</p>
     </div>`;
 }
@@ -1012,7 +1030,10 @@ function renderJobsScreen() {
   const html = JobPilot.data ? jobsScreenHtml(JobPilot.data) : jobsSkeletonHtml();
   if (html === jobsHtmlShowing) return;
   jobsHtmlShowing = html;
+  const recentOpen = mount.querySelector('#recentlySkipped')?.open;
   mount.innerHTML = html;
+  const recent = mount.querySelector('#recentlySkipped');
+  if (recent && recentOpen) recent.open = true;
   mount.querySelector('#jobsFindFirst')?.addEventListener('click', e => findJobsNow(e.currentTarget));
   mount.querySelector('#jobsAllApplied')?.addEventListener('click', markAllApplied);
 }
@@ -1090,19 +1111,23 @@ async function skipFromRow(id) {
     state.applications = state.applications.filter(x => x.id !== id);
     // Gone from the list at once; the refresh below brings the counts up to date.
     document.querySelector(`#mount-jobs [data-job="${CSS.escape(id)}"]`)?.remove();
-    toastAction(`Skipped ${a.title} at ${a.company}. It won't come back.`, 'Undo', async () => {
-      try {
-        await api(`${endpoint}/restore`, { method: 'POST' });
-        toast('Back on your list');
-        refresh();
-      } catch (err) { toast(err.message, true); }
-    });
+    toastAction(`Skipped ${a.title} at ${a.company}. It won't come back.`, 'Undo', () => restoreSkippedJob(id));
     refresh();
   } catch (err) { toast(err.message, true); }
 }
 
+async function restoreSkippedJob(id) {
+  try {
+    await api(`/api/applications/${encodeURIComponent(id)}/restore`, { method: 'POST' });
+    toast('Back on your list');
+  } catch (err) { toast(err.message, true); }
+  await refresh().catch(err => toast(err.message, true));
+}
+
 // A row opens the panel. Delegated, so a re-render never loses the handler.
 document.addEventListener('click', e => {
+  const restore = e.target.closest('#mount-jobs [data-restore-job]');
+  if (restore) { restoreSkippedJob(restore.dataset.restoreJob); return; }
   const skipWeak = e.target.closest('#mount-jobs [data-skip-weak]');
   if (skipWeak) { skipAllWeak(skipWeak.dataset.skipWeak); return; }
   const skip = e.target.closest('#mount-jobs [data-skip-job]');

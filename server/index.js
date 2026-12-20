@@ -245,7 +245,11 @@ app.post('/api/insights/run', async (req, res) => {
 
 app.get('/api/applications', (req, res) => {
   const db = load();
-  res.json({ applications: db.applications, followUpDays: FOLLOW_UP_DAYS, now: now() });
+  const time = now();
+  const recentlySkipped = (db.skipped || [])
+    .filter(entry => entry.record && time < entry.at + UNDO_MS)
+    .map(({ id, at, record }) => ({ id, title: record.title, company: record.company, expiresAt: at + UNDO_MS }));
+  res.json({ applications: db.applications, recentlySkipped, followUpDays: FOLLOW_UP_DAYS, now: time });
 });
 
 app.patch('/api/applications/:id', (req, res) => {

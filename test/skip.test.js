@@ -74,6 +74,10 @@ test('Undo brings a skipped job back exactly as it was', async () => {
   try {
     assert.strictEqual(await del(server, 'u1'), 200);
     assert.strictEqual(db.load().applications.length, 0);
+    const list = async () => (await fetch(`http://127.0.0.1:${server.address().port}/api/applications`).then(r => r.json())).recentlySkipped;
+    assert.deepStrictEqual(await list(), [{
+      id: 'u1', title: 'AI Engineer', company: 'Acme', expiresAt: db.load().skipped[0].at + 10 * 60 * 1000
+    }]);
     assert.strictEqual(await post(server, '/api/applications/u1/restore'), 200);
     const back = db.load().applications;
     assert.strictEqual(back.length, 1);
@@ -82,6 +86,7 @@ test('Undo brings a skipped job back exactly as it was', async () => {
     assert.strictEqual(await post(server, '/api/applications/u1/restore'), 404, 'nothing left to restore');
     assert.strictEqual(await del(server, 'u1'), 200);
     db.load().skipped[0].at -= 11 * 60 * 1000;
+    assert.deepStrictEqual(await list(), []);
     assert.strictEqual(await post(server, '/api/applications/u1/restore'), 404, 'expired Undo cannot restore a job');
   } finally { server.close(); }
 });
