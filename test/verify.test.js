@@ -36,6 +36,13 @@ test('a deadline only counts as passed after a full day of grace', () => {
   assert.strictEqual(deadlinePassed('deadline: 30 Nov 2026', NOW), null);
 });
 
+test('an advert with an extended deadline stays open through the later date', () => {
+  const description = 'Application deadline: 1 Dec 2026. Deadline extended to 31 Dec 2026.';
+  assert.strictEqual(statedDeadline(description).toISOString().slice(0, 10), '2026-12-31');
+  assert.strictEqual(deadlinePassed(description, Date.UTC(2026, 11, 20)), null);
+  assert.strictEqual(deadlinePassed(description, Date.UTC(2027, 0, 3)).toISOString().slice(0, 10), '2026-12-31');
+});
+
 test('closed-page phrases are exact enough not to catch live adverts', () => {
   assert.ok(DEAD_PATTERNS.test('This job is no longer accepting applications'));
   assert.ok(DEAD_PATTERNS.test('This position has been filled.'));

@@ -160,7 +160,7 @@ async function verifyJobLive(job, { timeoutMs = 12000 } = {}) {
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const MON = '(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\\.?';
-const DEADLINE_WORDS = /\b(deadline|closing date|apply by|apply before|applications? close[sd]?(?: on)?|closes on|last date(?: to apply)?)\b\s*(?:is\b|date\b)?\s*[:\-–]?\s*/gi;
+const DEADLINE_WORDS = /\b(deadline|closing date|apply by|apply before|applications? close[sd]?(?: on)?|closes on|last date(?: to apply)?)\b\s*(?:(?:has been\s+)?(?:extended|moved)\s+to\b|is\b|date\b)?\s*[:\-–]?\s*/gi;
 // Only unambiguous dates with a year: "16 Nov 2026", "Nov 16, 2026",
 // "2026-11-16". Slashed dates (dd/mm vs mm/dd) are skipped on purpose.
 const DATE_FORMS = [
@@ -169,11 +169,11 @@ const DATE_FORMS = [
   [/^(\d{4})-(\d{2})-(\d{2})\b/, m => [m[1], MONTHS[Number(m[2]) - 1], m[3]]]
 ];
 
-// The earliest application deadline stated in the text, as a Date (midnight
-// UTC on that day), or null when there is none we can read for certain.
+// Use the latest stated deadline. An advert may list its original deadline
+// alongside an extension, so an earlier date alone cannot establish closure.
 function statedDeadline(text) {
   const t = String(text || '');
-  let earliest = null;
+  let latest = null;
   DEADLINE_WORDS.lastIndex = 0;
   let k;
   while ((k = DEADLINE_WORDS.exec(t))) {
@@ -187,11 +187,11 @@ function statedDeadline(text) {
       if (mi < 0 || day < 1 || day > 31 || year < 2000 || year > 2100) break;
       const date = new Date(Date.UTC(year, mi, day));
       if (date.getUTCMonth() !== mi) break;
-      if (!earliest || date < earliest) earliest = date;
+      if (!latest || date > latest) latest = date;
       break;
     }
   }
-  return earliest;
+  return latest;
 }
 
 // A whole extra day of grace, so time zones never close a job early.
