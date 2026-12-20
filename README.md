@@ -351,7 +351,7 @@ round sensible (the default is 50) and expect occasional throttling if you push 
   it caps the score at 35. Intern, graduate, junior and entry-level roles get a small boost for
   early-career profiles. Set your years of experience in your profile for this to work.
 - **Closed and expired adverts left out** — before new jobs are scored, JobPilot drops adverts
-  whose stated application deadline has passed, whose page is gone (404/410), or whose page
+  whose latest stated application deadline has passed, whose page is gone (404/410), or whose page
   says the job is closed or filled. Anything uncertain is kept. The activity line says how
   many were left out. Under *My jobs*, use *Check which are still open* to recheck jobs you
   haven't applied to yet.
@@ -360,12 +360,13 @@ round sensible (the default is 50) and expect occasional throttling if you push 
   it and keeps it out of later searches). Use *Undo* in the toast or *My jobs → Recently
   skipped* to bring a job back within 10 minutes.
 - **Stop** — while writing or sending, *Stop* finishes the current job and leaves the rest
-  untouched. During a search, it waits for the current source search or scoring request to
-  finish, discards the unfinished results, and keeps any matches already added. Writing more
-  than 3 applications asks first, since each one takes about a minute with a Claude
-  subscription and uses your AI allowance.
+  untouched. During a search, job-board and scoring requests already in progress may finish,
+  but JobPilot does not start another board or scoring chunk. Matches already added stay on
+  your list. Writing more than 3 applications asks first, since each one takes about a minute
+  with a Claude subscription and uses your AI allowance.
 - **One search at a time** — searches wait for earlier searches so they can see the jobs
-  already added. If batch fetching is already running, another request joins it.
+  already added. If batch fetching or a full automatic run is already active for the profile,
+  another request of the same kind joins it.
 - **City names** — places that go by two names match either way (Bangalore/Bengaluru,
   Gurgaon/Gurugram, Bombay/Mumbai and more), so jobs aren't thrown away over spelling.
 - **Liveness check** — each posting is re-fetched right before sending; expired jobs are
