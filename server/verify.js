@@ -174,9 +174,18 @@ function readTheAdvert(text, job) {
 async function verifyJobLive(job, { timeoutMs = 12000 } = {}) {
   const ended = expiryPassed(job);
   if (ended) return closed(`the advert ended on ${ended.toISOString().slice(0, 10)}`);
-  // A better link when the source gave one (the company's own job page).
-  const url = job.checkUrl || job.url;
-  if (!url) return unknown('there was no advert to check');
+  // The company's own job page first, when the source gave one. If we can't
+  // read that, the main link may still tell us.
+  const urls = [...new Set([job.checkUrl, job.url].filter(Boolean))];
+  let answer = unknown('there was no advert to check');
+  for (const url of urls) {
+    answer = await checkAdvert(url, job, timeoutMs);
+    if (answer.verdict !== 'unknown') break;
+  }
+  return answer;
+}
+
+async function checkAdvert(url, job, timeoutMs) {
   try {
     const read = async u => readAdvertPage(new URL(u), AbortSignal.timeout(timeoutMs));
     let page = await read(url);

@@ -190,6 +190,8 @@ test('three answers: open, closed, or could not check', async t => {
     assert.strictEqual((await verifyJobLive({ title: 'X', url: 'http://127.0.0.1:1/' })).verdict, 'unknown');
     // A better link from the source is the one checked.
     assert.strictEqual((await verifyJobLive(job('/wall', { checkUrl: `${base}/closed1` }))).verdict, 'closed');
+    // If that link can't be read, the main one still gets its say.
+    assert.strictEqual((await verifyJobLive(job('/closed1', { checkUrl: `${base}/wall` }))).verdict, 'closed');
     // The source's own end date: closed without fetching anything.
     const ended = await verifyJobLive({ title: 'X', url: 'http://127.0.0.1:1/', expiresAt: '2026-01-02T00:00:00Z' });
     assert.strictEqual(ended.verdict, 'closed');
