@@ -103,9 +103,9 @@ test('reads the end date and expired flags job sites put in the page source', ()
   assert.strictEqual(structuredClosed(ld(posting('2026-11-19')), now), null, 'a day of grace');
   assert.strictEqual(structuredClosed(ld([posting('2026-11-10'), posting('2026-11-11')]), now), null, 'a list of postings proves nothing');
   assert.match(structuredClosed(ld({ '@graph': [posting('2026-11-01')] }), now), /ended/);
-  // SimplyHired's closed page: 200, with "expired": true in its data.
-  assert.match(structuredClosed('<script>window.__D={"job":{"expired":true}}</script>'), /expired/);
-  assert.strictEqual(structuredClosed('{"expired":true},{"expired":false}'), null, 'mixed flags prove nothing');
+  assert.match(structuredClosed(ld({ '@type': 'JobPosting', expired: true })), /expired/);
+  assert.strictEqual(structuredClosed('<h1>Apply now</h1><script>const session = {"expired":true};</script>'), null);
+  assert.strictEqual(structuredClosed(ld([{ '@type': 'JobPosting', expired: true }, posting('2026-11-26')])), null);
   assert.ok(DEAD_PATTERNS.test('Job posting is not available'));
 });
 

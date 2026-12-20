@@ -91,22 +91,17 @@ const DEAD_PATTERNS = /no longer accepting applications|this (job|position|posti
 
 // Machine-readable signals in the page source. Job sites mark postings for
 // Google for Jobs with schema.org JobPosting data, whose validThrough is the
-// date the advert ends; some also carry their own "expired": true flag (seen
-// on SimplyHired, whose closed page otherwise still answers 200).
+// date the advert ends. Ignore generic "expired" flags outside a JobPosting:
+// they may describe a login session or an unrelated part of the page.
 function structuredClosed(html, nowMs = Date.now()) {
   const src = String(html || '').slice(0, 600000);
-  // An "expired" flag counts only when the page has no "expired": false as
-  // well: a page listing several jobs would have both, and proves nothing.
-  if (/"(?:is_?)?(?:job_?)?expired"\s*:\s*true/i.test(src) && !/"(?:is_?)?(?:job_?)?expired"\s*:\s*false/i.test(src)) {
-    return 'the advert is marked as expired';
-  }
-  const ends = [];
+  const postings = [];
   const blocks = src.match(/<script[^>]*application\/ld\+json[^>]*>[\s\S]*?<\/script>/gi) || [];
   const walk = node => {
     if (Array.isArray(node)) return node.forEach(walk);
     if (!node || typeof node !== 'object') return;
-    const type = [].concat(node['@type'] || []).join(' ');
-    if (/JobPosting/i.test(type)) ends.push(node.validThrough || null);
+    const types = [].concat(node['@type'] || []);
+    if (types.some(type => /^(?:https?:\/\/schema\.org\/)?JobPosting$/i.test(type))) postings.push(node);
     if (node['@graph']) walk(node['@graph']);
   };
   for (const b of blocks) {
@@ -114,13 +109,17 @@ function structuredClosed(html, nowMs = Date.now()) {
   }
   // One posting on the page, with an end date: the advert itself. A list of
   // postings is a search page and proves nothing about this job.
-  if (ends.length !== 1 || !ends[0]) return null;
-  let end = Date.parse(ends[0]);
+  if (postings.length !== 1) return null;
+  const { expired, validThrough } = postings[0];
+  if (expired === true) return 'the advert is marked as expired';
+  if (typeof validThrough !== 'string') return null;
+  const timestamp = Date.parse(validThrough);
+  let end = timestamp;
   if (Number.isNaN(end)) return null;
   // A date with no time ("2026-11-19") means open through that whole day.
-  if (/^\d{4}-\d{2}-\d{2}$/.test(String(ends[0]).trim())) end += 86400000;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(validThrough.trim())) end += 86400000;
   // A whole extra day of grace, so time zones never close a job early.
-  return nowMs > end + 86400000 ? `the advert ended on ${new Date(Date.parse(ends[0])).toISOString().slice(0, 10)}` : null;
+  return nowMs > end + 86400000 ? `the advert ended on ${new Date(timestamp).toISOString().slice(0, 10)}` : null;
 }
 
 // Page text without scripts, styles and tags, so a phrase that only lives in
