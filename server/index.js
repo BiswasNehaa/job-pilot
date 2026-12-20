@@ -806,6 +806,7 @@ app.get('/api/health', (req, res) => {
 app.post('/api/demo/reset', (req, res) => {
   const db = load();
   db.profile = null; db.cvText = null; db.applications = [];
+  db.skipped = [];
   db.activity = []; db.reports = []; db.appliedSinceReport = 0;
   db.runs = []; db.currentRun = null;
   db.lastAutoSearchAt = null;

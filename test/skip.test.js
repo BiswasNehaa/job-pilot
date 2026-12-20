@@ -138,3 +138,20 @@ test('the Not interested note is written to disk, so it survives a restart', asy
   const onDisk = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.ok((onDisk.skipped || []).some(s => s.key === 'acme|ml engineer'), 'skipped note saved');
 });
+
+test('reset removes skipped history and prevents restoring a saved draft', async () => {
+  const d = db.load();
+  d.applications = [{
+    id: 'reset-job', title: 'Engineer', company: 'Acme', status: 'approved',
+    tailored: { cv: 'Sample CV' }
+  }];
+  db.save();
+  const server = app.listen(0);
+  try {
+    assert.strictEqual(await del(server, 'reset-job'), 200);
+    assert.strictEqual(await post(server, '/api/demo/reset'), 200);
+    assert.deepStrictEqual(db.load().skipped, []);
+    assert.strictEqual(await post(server, '/api/applications/reset-job/restore'), 404);
+    assert.deepStrictEqual(db.load().applications, []);
+  } finally { server.close(); }
+});
