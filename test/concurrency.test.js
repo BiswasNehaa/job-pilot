@@ -76,3 +76,40 @@ test('switching profiles during a batch clears the original busy state', async t
   db.switchProfile(original);
   assert.strictEqual(db.load().currentRun.activeOp, null);
 });
+
+test('overlapping auto cycles share the send step and send each job once', async t => {
+  const batch = require('../server/batch');
+  const email = require('../server/email');
+  t.mock.method(email, 'isConfigured', () => false);
+  t.mock.method(require('../server/insights'), 'afterAutoRun', async () => {});
+  let release;
+  const sent = new Promise(resolve => {
+    t.mock.method(email, 'sendEmail', () => {
+      if (release) return Promise.resolve({ simulated: true });
+      return new Promise(finish => {
+        release = finish;
+        resolve();
+      });
+    });
+  });
+  const d = db.load();
+  d.settings = { sendingMode: 'jobpilot' };
+  d.applications = [{
+    id: 'ready', title: 'Engineer', company: 'Sample Co', status: 'ready',
+    matchScore: 90, recipientEmail: 'sample@example.com',
+    tailored: { cv: 'Sample CV', email_subject: 'Subject', email_body: 'Body' }
+  }];
+  db.save();
+
+  const first = batch.runAutoCycle(1);
+  await sent;
+  const second = batch.runAutoCycle(1);
+  release({ simulated: true });
+  const results = await Promise.all([first, second]);
+  assert.strictEqual(first, second);
+  assert.strictEqual(email.sendEmail.mock.callCount(), 1);
+  assert.strictEqual(results[0].sendResult.simulated, 1);
+  const next = batch.runAutoCycle(1);
+  assert.notStrictEqual(next, first);
+  await next;
+});

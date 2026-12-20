@@ -299,11 +299,25 @@ async function sendAll({ skipInsights = false, minScore = 0 } = {}) {
 
 // Auto mode: the whole cycle with no human review — but only for strong fits.
 // Weaker matches (below the auto threshold) stay on the board for the user.
-async function runAutoCycle(target) {
+let autoCycleInFlight = null;
+function runAutoCycle(target) {
+  const db = load();
+  if (autoCycleInFlight) {
+    if (autoCycleInFlight.db === db) return autoCycleInFlight.promise;
+    return Promise.reject(new Error('An automatic run from another profile is still finishing. Try again shortly.'));
+  }
+  const promise = runAutoCycleNow(db, target).finally(() => { autoCycleInFlight = null; });
+  autoCycleInFlight = { db, promise };
+  return promise;
+}
+
+async function runAutoCycleNow(db, target) {
   const floor = autoMinScore();
   runs.startRun('auto');
   const fetch = await fetchBatch(target);
+  if (load() !== db) throw new Error('The active profile changed. Start the automatic run again.');
   const generated = await generateAll({ minScore: floor }); // weak fits stay in Discovered
+  if (load() !== db) throw new Error('The active profile changed. Start the automatic run again.');
   const sendResult = await sendAll({ skipInsights: true, minScore: floor });
   const run = sendResult.run;
   logActivity(
