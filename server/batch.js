@@ -65,6 +65,7 @@ function applySendingMode() {
 // Step 1: fetch across multiple queries derived from the CV until the target
 // number of unapplied matches is on the board (or sources are exhausted).
 async function fetchBatch(target) {
+  const stopToken = runs.stopToken();
   const db = load();
   if (!db.profile) throw new Error("We need your CV first — it's what every application is written from.");
   target = target || dailyTarget();
@@ -91,10 +92,9 @@ async function fetchBatch(target) {
   // discovery (a target of 5 with 6 action cards used to fetch NOTHING).
   const pendingCount = () =>
     load().applications.filter(a => ['discovered', 'approved', 'ready'].includes(a.status)).length;
-  const startedAt = Date.now();
   let stopped = false;
   for (const q of queries) {
-    if (runs.stoppedSince(startedAt)) { stopped = true; break; }
+    if (runs.stoppedSince(stopToken)) { stopped = true; break; }
     const pending = pendingCount();
     if (pending >= target) break;
     // pull more per source the further we are from the target, but never add past it
@@ -151,15 +151,15 @@ function approveAll() {
 // (Discovered). Each draft passes a fact-check (no invented claims) before it
 // counts as ready. Jobs without a recruiter email land in "Your action".
 async function generateAll({ statuses = ['discovered', 'approved'], minScore = 0 } = {}) {
+  const stopToken = runs.stopToken();
   const db = load();
   const targets = db.applications.filter(a => statuses.includes(a.status) && (a.matchScore || 0) >= minScore);
   const heldBack = db.applications.filter(a => statuses.includes(a.status) && (a.matchScore || 0) < minScore).length;
   runs.markBusy('generating');
   const runStart = costs.beginRun();
-  const startedAt = Date.now();
   let done = 0, failed = 0, manualQueued = 0, fixed = 0, lastError = '', stopped = false;
   for (const a of targets) {
-    if (runs.stoppedSince(startedAt)) { stopped = true; break; }
+    if (runs.stoppedSince(stopToken)) { stopped = true; break; }
     try {
       if (!a.tailored) {
         a.tailored = await llm.tailorApplication(db.profile, db.cvText || '', a);
@@ -233,9 +233,9 @@ async function sendAll({ skipInsights = false, minScore = 0 } = {}) {
   if (targets.length) runs.markBusy('sending');
   const paced = emailer.isConfigured(); // real sends → pace them; simulated → no delay
   let sent = 0, simulated = 0, failed = 0, expired = 0, stopped = false;
-  const startedAt = Date.now();
+  const stopToken = runs.stopToken();
   for (const a of targets) {
-    if (runs.stoppedSince(startedAt)) { stopped = true; break; }
+    if (runs.stoppedSince(stopToken)) { stopped = true; break; }
     try {
       const alive = await verifyJobLive(a);
       if (!alive.live) {
@@ -273,7 +273,8 @@ async function sendAll({ skipInsights = false, minScore = 0 } = {}) {
   runs.addToRun({ sent, simulated, expired });
   const run = runs.finishRun(); // a completed send closes the run and logs its true cost
   if (targets.length) {
-    logActivity(`Batch send: ${sent} emailed for real, ${simulated} simulated${expired ? `, ${expired} expired postings skipped` : ''}${failed ? `, ${failed} failed` : ''} — follow-ups scheduled (day 3, 5, 10)`, 'apply');
+    const left = targets.length - sent - simulated - expired - failed;
+    logActivity(`Batch send: ${sent} emailed for real, ${simulated} simulated${expired ? `, ${expired} expired postings skipped` : ''}${failed ? `, ${failed} failed` : ''} — follow-ups scheduled (day 3, 5, 10)${stopped ? ` · stopped by you, ${left} not sent` : ''}`, 'apply');
   }
   if (!skipInsights && (sent + simulated) > 0) {
     // lazy require avoids a circular import
@@ -281,7 +282,7 @@ async function sendAll({ skipInsights = false, minScore = 0 } = {}) {
       .catch(err => console.error('insights hook failed:', err.message));
   }
   // sending itself is free (Gmail); run carries the AI/source cost
-  return { sent, simulated, failed, expired, heldBack, total: targets.length, run, cost: { usd: 0, ai: 0, source: 0 } };
+  return { sent, simulated, failed, expired, heldBack, total: targets.length, run, stopped, cost: { usd: 0, ai: 0, source: 0 } };
 }
 
 // Auto mode: the whole cycle with no human review — but only for strong fits.
@@ -289,23 +290,23 @@ async function sendAll({ skipInsights = false, minScore = 0 } = {}) {
 async function runAutoCycle(target) {
   const floor = autoMinScore();
   runs.startRun('auto');
-  const cycleStart = Date.now();
+  const stopToken = runs.stopToken();
   const fetch = await fetchBatch(target);
   // Stop during any step ends the whole cycle, not just that step.
-  if (runs.stoppedSince(cycleStart)) { runs.clearBusy(); return { fetch, stopped: true }; }
+  if (runs.stoppedSince(stopToken)) return { fetch, run: runs.finishRun(), stopped: true };
   const generated = await generateAll({ minScore: floor }); // weak fits stay in Discovered
-  if (runs.stoppedSince(cycleStart)) { runs.clearBusy(); return { fetch, generated, stopped: true }; }
+  if (runs.stoppedSince(stopToken)) return { fetch, generated, run: runs.finishRun(), stopped: true };
   const sendResult = await sendAll({ skipInsights: true, minScore: floor });
   const run = sendResult.run;
   logActivity(
-    `Auto cycle complete: ${fetch.added} found, ${generated.done} tailored, ${sendResult.sent + sendResult.simulated} emailed, ` +
+    `Auto cycle ${sendResult.stopped ? 'stopped' : 'complete'}: ${fetch.added} found, ${generated.done} tailored, ${sendResult.sent + sendResult.simulated} emailed, ` +
     `${sendResult.yoursToSend ? sendResult.waiting || 0 : generated.manualQueued || 0} waiting for you in "Your action"` +
     `${generated.heldBack ? `, ${generated.heldBack} below the ${floor}% auto threshold left for review` : ''} · ` +
     `cost ${costs.fmt(run ? run.costTotal : 0)}`, 'apply');
   // auto feedback: one report per automated run (when anything was sent)
   await require('./insights').afterAutoRun(sendResult.sent + sendResult.simulated)
     .catch(err => console.error('insights hook failed:', err.message));
-  return { fetch, generated, sendResult, run, cost: { usd: run ? run.costTotal : 0, ai: run ? run.costAI : 0, source: run ? run.costSource : 0 } };
+  return { fetch, generated, sendResult, run, stopped: !!sendResult.stopped, cost: { usd: run ? run.costTotal : 0, ai: run ? run.costAI : 0, source: run ? run.costSource : 0 } };
 }
 
 module.exports = {

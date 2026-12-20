@@ -30,9 +30,10 @@ function markBusy(op) {
 }
 // Stop: anything that started before the Stop press finishes the job it is on
 // and then stops. Work started after the press is not affected.
-let stopAt = 0;
-function requestStop() { stopAt = Date.now(); }
-function stoppedSince(startedAt) { return stopAt >= startedAt; }
+let stopVersion = 0;
+function requestStop() { stopVersion++; }
+function stopToken() { return stopVersion; }
+function stoppedSince(token) { return stopVersion !== token; }
 
 function clearBusy() {
   const db = load();
@@ -126,4 +127,4 @@ function listRuns(limit = 20) {
   return { runs: (db.runs || []).slice(0, limit), current: db.currentRun || null };
 }
 
-module.exports = { startRun, beginIfNeeded, addToRun, finishRun, markBusy, clearBusy, settleIdleRun, listRuns, requestStop, stoppedSince };
+module.exports = { startRun, beginIfNeeded, addToRun, finishRun, markBusy, clearBusy, settleIdleRun, listRuns, requestStop, stopToken, stoppedSince };

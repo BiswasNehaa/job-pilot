@@ -42,3 +42,33 @@ test('Stop ends a running write after the one in hand, and a later run is unaffe
   assert.strictEqual(again.stopped, false);
   assert.strictEqual(again.done, untouched, 'a run started after Stop writes the rest');
 });
+
+test('a run started immediately after Stop has a fresh token', () => {
+  const previous = runs.stopToken();
+  runs.requestStop();
+  assert.strictEqual(runs.stoppedSince(previous), true);
+  assert.strictEqual(runs.stoppedSince(runs.stopToken()), false);
+});
+
+test('Stop during sending reports the unsent jobs and leaves them ready', async t => {
+  const email = require('../server/email');
+  t.mock.method(email, 'isConfigured', () => false);
+  const send = t.mock.method(email, 'sendEmail', async () => {
+    runs.requestStop();
+    return { simulated: true };
+  });
+  const d = db.load();
+  d.settings.sendingMode = 'jobpilot';
+  d.applications = ['first', 'second'].map(id => ({
+    id, status: 'ready', recipientEmail: 'test@example.com',
+    tailored: { cv: 'CV', email_subject: 'Hi', email_body: 'Hello' }
+  }));
+  db.save();
+
+  const result = await batch.sendAll({ skipInsights: true });
+  assert.strictEqual(result.stopped, true);
+  assert.strictEqual(result.total, 2);
+  assert.strictEqual(result.simulated, 1);
+  assert.strictEqual(send.mock.callCount(), 1);
+  assert.deepStrictEqual(d.applications.map(a => a.status), ['applied', 'ready']);
+});

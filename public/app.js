@@ -420,7 +420,9 @@ $('#smartBtn')?.addEventListener('click', async e => {
     if (action === 'fetch') {
       const r = await api('/api/batch/fetch', { method: 'POST', body: {} });
       state.lastRunCost = r.cost; state.lastRunLabel = 'find';
-      if (r.reason) {
+      if (r.stopped) {
+        toast(`Search stopped. ${r.added} new matches were added.`);
+      } else if (r.reason) {
         toast(r.reason, true); // fetch didn't run — tell the user exactly why
       } else {
         toast((r.added
@@ -460,11 +462,12 @@ $('#smartBtn')?.addEventListener('click', async e => {
         renderSmartButton();
         return;
       }
+      const left = Math.max(0, r.total - out - r.expired - r.failed);
       toast(`${out ? `${out} application${out === 1 ? '' : 's'} sent` : 'Nothing went out'}`
         + `${r.simulated && !r.sent ? " — as a practice run, because your email isn't connected yet" : ''}`
         + `${r.expired ? `, and ${r.expired} advert${r.expired === 1 ? ' had' : 's had'} already closed` : ''}`
         + `${r.failed ? `, ${r.failed} didn't go through` : ''}`
-        + `. We'll remind them on day 3, 5 and 10.`
+        + (r.stopped ? `. Stopped with ${left} still waiting to send.` : `. We'll remind them on day 3, 5 and 10.`)
         + costWords(r.run ? { usd: r.run.costTotal } : runCost));
     }
     await refresh();
